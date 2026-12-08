@@ -89,10 +89,12 @@ and the password. Once connected:
   the tracker learns them two ways: OoTRR's bridge reads the game's `IsGet` flags of the rewards and writes the
   owned ones to the room's data storage (`ootrr_rewards_<team>_<slot>`, OOTRR newer than 0.30.0), which the tracker
   watches; and the boss's Heart Container checked means the boss is beaten (works with any bridge, when
-  `shuffle_hearts` is `all`). Link's Pocket is given at the connection when it is a start location.
+  `shuffle_hearts` is `all`). Link's Pocket is given at the connection when it is a start location;
+- the items of the **start locations** (Song from Impa and Zelda's Letter with Open Door of Time or Skip Child
+  Zelda): the intro gives them and Archipelago never sends them, so the tracker takes them from the slot data at the
+  connection, their sections cleared.
 
-Everything is set again at each connection, from the server. Still to click by hand: the items of the other start
-locations (Song from Impa with Skip Child Zelda...).
+Everything is set again at each connection, from the server.
 
 `scripts/autotracking.lua` holds the tables: Archipelago id -> tracker item (`World.collect`: a level keeps the
 highest, another item adds one), Archipelago id -> map section (the location's name is the section's), the boss

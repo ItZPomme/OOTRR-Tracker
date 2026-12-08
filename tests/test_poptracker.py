@@ -205,10 +205,12 @@ class AutotrackingTest(unittest.TestCase):
         lua.execute(files["scripts/logic.lua"].decode())
         lua.execute(files["scripts/autotracking.lua"].decode())
         settings = ap_logic.resolve_settings({"small_keys": "any_dungeon", "shuffle_shops": "4",
+                                              "open_door_of_time": False, "skip_child_zelda": False,
                                               "bridge": "medallions", "bridge_count": 4,
                                               "shuffle_dungeon_entrances": True}, 7)
         fixed = {"Queen Gohma": "Item_Medal_Water", "Morpha": "Item_Stone_Forest", "Links Pocket": "Item_Medal_Light",
-                 "Kak Some Song": "Item_Melody_StormSong"}
+                 "Kak Some Song": "Item_Melody_StormSong", "Song from Impa": "Item_Melody_FireBolero",
+                 "HC Zeldas Letter": "Item_ZeldaLetter"}
         slot = lua.table_from({"settings": lua.table_from(settings),
                                "entrances": lua.table_from({"Deku Tree": "Jabu Jabus Belly",
                                                             "Jabu Jabus Belly": "Deku Tree"}),
@@ -261,6 +263,16 @@ class AutotrackingTest(unittest.TestCase):
                                           "apootrr": lua.table_from({"fixed": lua.table_from(fixed)})}))
         self.assertTrue(objects["Light_Medallion"].Active)
         self.assertEqual(objects[section["Links Pocket"]].AvailableChestCount, 0)
+        # Song from Impa and Zelda's Letter: start locations with open_door_of_time (the intro gives them)
+        self.assertFalse(objects["Bolero_of_Fire"].Active)
+        self.assertFalse(objects["Zeldas_Lullaby"].Active)
+        settings["open_door_of_time"] = True
+        handlers["clear"](lua.table_from({"settings": lua.table_from(settings),
+                                          "apootrr": lua.table_from({"fixed": lua.table_from(fixed)})}))
+        self.assertTrue(objects["Bolero_of_Fire"].Active)  # the song the seed put at Impa, not the vanilla one
+        self.assertFalse(objects["Zeldas_Lullaby"].Active)
+        self.assertTrue(objects["Zeldas_Letter"].Active)
+        self.assertEqual(objects[section["Song from Impa"]].AvailableChestCount, 0)
 
 
 if __name__ == "__main__":
