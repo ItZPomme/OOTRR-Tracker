@@ -8,11 +8,11 @@ One pack for every seed: the settings are items of the tracker ("Settings" tab: 
 by the logic at run time, like the native generator does (`native_logic`). The pack holds:
   - items: every logic item (toggles, progressive chains, counters for bottles and keys) and the settings that
     change the logic or the list of checks;
-  - one schematic map (`tracker_map.json`, next to this file: a box per region, lines for the exits) with a pin per region and
-    one section per location; a section is shown only when its location is shuffled with the chosen settings
+  - one schematic map (`tracker_map.json`, next to this file: a box per region or group of regions, lines for the
+    exits) with a pin per box and one section per location; a section is shown only when its location is shuffled with the chosen settings
     (same rules as `World._add_location`), and the start locations are hidden;
   - `scripts/logic.lua`: the rules of `data/**.json` translated to Lua (settings, dungeon keys and spawn exits
-    included), and the same child / adult region search as `search.State` (fixpoint over exits and events),
+    included; a key term counts the key items, the vanilla keys in reach or nothing, depending on the key settings), and the same child / adult region search as `search.State` (fixpoint over exits and events),
     run again when an item or a setting changes.
 
 No game file is used: the map and the icons are drawn here (5x7 pixel font, PNG written with zlib).
@@ -38,11 +38,12 @@ from . import use_ootrr
 
 use_ootrr()  # the OOTRR checkout (already chosen by --ootrr when run from __main__)
 
-from ootrr import __version__, keys as keys_mod, settings as settings_mod
-from ootrr.settings import GAME_LOCKED, INT_RANGES, SETTINGS
+from ootrr import __version__, entrances as entrances_mod, keys as keys_mod, precompleted as precompleted_mod
+from ootrr import settings as settings_mod
+from ootrr.settings import COUNT_LIMITS, GAME_LOCKED, INT_RANGES, SETTINGS
 from ootrr.starting import adult_default
-from ootrr.world import (DATA_DIR, GERUDO_CARD_LOCATION, LINKS_POCKET, OPEN_DOOR_START, SKIP_CHILD_ZELDA, World,
-                     _read_json)
+from ootrr.world import (BREAKABLE_FILES, BREAKABLE_SETTINGS, DATA_DIR, GANON_KEY_DUNGEON, GANON_KEY_HELPER,
+                         GERUDO_CARD_LOCATION, LINKS_POCKET, OPEN_DOOR_START, SKIP_CHILD_ZELDA, World, _read_json)
 from ootrr.tools.make_icon import png
 
 MAP_FILE = Path(__file__).with_name("tracker_map.json")
@@ -55,14 +56,33 @@ SETTING_PREFIX = "setting_"
 STRUCTURAL = ("bridge", "starting_age", "open_door_of_time", "skip_child_zelda", "skip_cutscenes", "shuffle_rewards",
               "maps_compasses", "shuffle_hearts", "shuffle_scrubs", "shuffle_shops", "shuffle_skulltulas",
               "shuffle_ocarinas", "shuffle_songs", "shuffle_gifts", "gerudo_card", "adult_trade_sequence",
-              "small_keys", "boss_keys")
-DERIVED = ("spawn_point",)  # computed from starting_age, like starting.resolve
+              "small_keys", "boss_keys", "ganon_boss_key", "key_locations", "skulltula_reward_100",
+              "shuffle_dungeon_entrances", *BREAKABLE_FILES)
+# computed from starting_age, like starting.resolve; the pre-completed dungeons are one toggle per dungeon instead
+# (PRECOMPLETED_PREFIX), the player marks those of the seed
+DERIVED = ("spawn_point", precompleted_mod.SETTING, precompleted_mod.MASK)
+# tracker-only settings: a toggle per pre-completed dungeon, the dungeon behind each entrance (shuffle_dungeon_entrances)
+PRECOMPLETED_PREFIX = "precompleted_"
+ENTRANCE_PREFIX = "entrance_"
 HIDDEN_VALUES = {"starting_age": ("random",)}  # the player picks the age the seed gave
-BRIDGE_COUNT_MAX = 20
-# logic items that only count with a setting (World: hearts with bridge = hearts, trade items with the trade quest)
+COUNT_MAX = max(COUNT_LIMITS.values())  # bridge_count, ganon_boss_key_count
+# logic items that only count with a setting (World: hearts with a "hearts" condition, trade items with the trade
+# quest)
 GATES = {"Heart_Piece": "hearts", "Heart_Container": "hearts"}
 # settings that make the item pool / every location exist, to read the items and their maxima
 MAX_SETTINGS = {"bridge": "hearts", "adult_trade_sequence": True, "small_keys": "random", "boss_keys": "random"}
+
+
+def code_name(name: str) -> str:
+    return name.replace(" ", "_")
+
+
+def precompleted_setting(dungeon: str) -> str:
+    return PRECOMPLETED_PREFIX + code_name(dungeon)
+
+
+def entrance_setting(entrance: str) -> str:
+    return ENTRANCE_PREFIX + code_name(entrance)
 
 
 # ----------------------------------------------------------------------------------------------- Lua helpers
@@ -110,17 +130,41 @@ def fn(body: str) -> str:
 
 class LuaRules:
     """Translates rule sources to Lua expressions of `age`, with the name resolution of `rules.RuleCompiler`
-    (helpers, then settings, then items / events). Settings stay variables (`S[...]`), like `native_logic`."""
+    (helpers, then settings, then items / events). Settings stay variables (`S[...]`), like `native_logic`.
 
-    def __init__(self, items, events, helpers: dict[str, str], usable: dict[str, dict]) -> None:
+    Key terms (`has(Small_Key_<Dungeon>, n)`, `Boss_Key_<Dungeon>`) become `small_key()` / `boss_key()` calls: what
+    they ask depends on the key settings (`World._key_terms`)."""
+
+    def __init__(self, items, events, helpers: dict[str, str], usable: dict[str, dict],
+                 kds: list[keys_mod.KeyDungeon]) -> None:
         self.items, self.events, self.helpers, self.usable = set(items), set(events), helpers, usable
+        self.kds = kds
+        self.small = {keys_mod.logic_name(keys_mod.SMALL, kd.name): i for i, kd in enumerate(kds)}
+        self.boss = {keys_mod.logic_name(keys_mod.BOSS, kd.name): i for i, kd in enumerate(kds) if kd.boss_key}
+        self.where = ""  # location or key chest of the rule being translated (KeyDungeon.vanilla_counts)
         self.used_settings: set[str] = set()
 
-    def expr(self, src: str | bool) -> str:
+    def expr(self, src: str | bool, where: str = "") -> str:
         if isinstance(src, bool):
             return "true" if src else "false"
         text = str(src).strip()
+        self.where = where
         return self._bool(ast.parse(text, mode="eval").body) if text else "true"
+
+    def boss_key(self, k: int) -> str:
+        return f"boss_key({k + 1}, age)"
+
+    def _small_key(self, k: int, n: int | None) -> str:
+        """Small key term: n keys, None for the bare name. Vanilla keys count on their events
+        (keys.vanilla_terms), shuffled keys on the items (keys.clamp_counts)."""
+        kd = self.kds[k]
+        total = len(kd.small) + len(kd.freestanding)
+        written = 1 if n is None else n
+        vanilla = min(kd.vanilla_counts.get(self.where, {}).get(written, written) - kd.start_keys, total)
+        shuffled = 1 if n is None else min(n - kd.start_keys, total)
+        if vanilla <= 0 and shuffled <= 0:
+            return "true"
+        return f"small_key({k + 1}, {max(vanilla, 0)}, {max(shuffled, 0)})"
 
     def _setting(self, name: str) -> str:
         if name not in SETTINGS:
@@ -128,7 +172,12 @@ class LuaRules:
         self.used_settings.add(name)
         return S(name)
 
-    def _thing(self, name: str, n: int = 1) -> str:
+    def _thing(self, name: str, n: int | None = None) -> str:
+        if name in self.small:
+            return self._small_key(self.small[name], n)
+        if name in self.boss:
+            return self.boss_key(self.boss[name])
+        n = 1 if n is None else n
         if name in self.events:
             return f"ev({lua_str(name)})" if n <= 1 else "false"
         if name not in self.items:
@@ -211,79 +260,99 @@ class GLoc:
     region: str
     body: dict
     dungeon: str | None
-    key_kind: str | None = None  # key chest added by data/keys.json: "small" | "boss"
-    kd: int | None = None  # index of the key dungeon of its region
-    key_spot: bool = False  # small key spot when small_keys = own_dungeon (World._is_key_spot)
-    boss: bool = False  # behind the boss door
+    key: tuple[str, int] | None = None  # key chest added by data/keys.json: ("small" | "boss", key dungeon index)
 
 
 class GenericWorld:
     """The world data with the settings left open: every region, exit, event and location, as World would load
-    them for some settings (dungeon key data always added)."""
+    them for some settings (dungeon key data always added: key chests, and the events of the vanilla keys).
+    `groups` (tracker_map.json): {map box: [regions]}, regions drawn as one box."""
 
-    def __init__(self, data_dir: Path = DATA_DIR) -> None:
+    def __init__(self, data_dir: Path = DATA_DIR, groups: dict[str, list[str]] | None = None) -> None:
         data_dir = Path(data_dir)
         # the world with every item and location in the logic: items, levels, chains and maxima (also checks the data)
         self.max_world = World(settings_mod.build(MAX_SETTINGS), data_dir)
         regions_raw: dict[str, dict] = {}
         extra: dict[str, dict] = {}
-        for path in sorted((data_dir / "world").glob("*.json")):
+        # pots, crates, grass and rocks (World: loaded when their setting is on), without those over the drop budget
+        breakables = [data_dir / f for f in BREAKABLE_FILES.values() if (data_dir / f).exists()]
+        budget = data_dir / "drop_budget.json"
+        over_budget = set(_read_json(budget)["excluded"]) if budget.exists() else set()
+        for path in sorted((data_dir / "world").glob("*.json")) + breakables:
             content = _read_json(path)
             regions_raw.update(content.get("regions", {}))
-            extra.update({n: b for n, b in content.get("locations", {}).items() if not n.startswith("_")})
+            extra.update({n: b for n, b in content.get("locations", {}).items()
+                          if not n.startswith("_") and not (path in breakables and n in over_budget)})
         self.kds = list(keys_mod.load(data_dir).values())
-        key_rooms = keys_mod.load_rooms(data_dir)
-        key_region = {r: i for i, kd in enumerate(self.kds) for r in kd.regions}
-        key_events: set[str] = set()
-        key_chests: dict[str, str] = {}
         for kd in self.kds:
+            if not kd.layout:  # World then adds prudent key rules and key spots, not translated here
+                raise ValueError(f"keys.json: {kd.name}: only dungeons with \"layout\": true are supported")
+        self.ganon = next(i for i, kd in enumerate(self.kds) if kd.name == GANON_KEY_DUNGEON)
+        key_chests: dict[str, tuple[str, int]] = {}
+        key_events: list[tuple[str, str, str, str, str]] = []  # (event, region, rule, where, Lua condition)
+        for k, kd in enumerate(self.kds):
             for rname, events in kd.events.items():
-                regions_raw[rname] = {**regions_raw[rname], "events": {**regions_raw[rname].get("events", {}), **events}}
-                key_events |= set(events)
-            for i, chest in enumerate(kd.small):
-                extra[kd.small_location(i)] = {"region": kd.region, "rule": kd.rule, "hashes": [chest["hash"]],
-                                               "vanilla": "", "key_room": chest["room"]}
-                key_chests[kd.small_location(i)] = keys_mod.SMALL
+                key_events += [(e, rname, src, "", "true") for e, src in events.items()]
+            chests = [(kd.small_location(i), keys_mod.SMALL, chest) for i, chest in enumerate(kd.small)]
             if kd.boss_key:
-                extra[kd.boss_location] = {"region": kd.region, "rule": kd.rule, "hashes": [kd.boss_key["hash"]],
-                                           "vanilla": "", "key_room": kd.boss_key["room"]}
-                key_chests[kd.boss_location] = keys_mod.BOSS
+                chests.append((kd.boss_location, keys_mod.BOSS, kd.boss_key))
+            for name, kind, chest in chests:
+                extra[name] = {"region": chest.get("region", kd.region), "rule": chest.get("rule", kd.rule),
+                               "hashes": [chest["hash"]], "vanilla": ""}
+                key_chests[name] = (kind, k)
+            # ground small keys: checks with shuffled small keys and key_locations = ground (World._add_key_data)
+            for i, key in enumerate(kd.freestanding):
+                extra[key.get("name") or f"{kd.name} Ground Small Key {i + 1}"] = {
+                    "region": key.get("region", kd.region), "rule": key.get("rule", kd.rule),
+                    "hashes": [key["hash"]], "vanilla": "", "pickup": "key"}
+            # vanilla keys: one event per key, in its place (keys.vanilla_events)
+            for i, (event, place) in enumerate(zip(keys_mod.vanilla_small_events(kd), kd.small + kd.freestanding)):
+                where = kd.small_location(i) if i < len(kd.small) else place.get("name", "")
+                key_events.append((event, place.get("region", kd.region), place.get("rule", kd.rule), where,
+                                   self.vanilla_expr(keys_mod.SMALL, k)))
+            if kd.boss_key:
+                key_events.append((keys_mod.vanilla_boss_event(kd), kd.boss_key.get("region", kd.region),
+                                   kd.boss_key.get("rule", kd.rule), "", self.vanilla_expr(keys_mod.BOSS, k)))
         from ootrr.starting import add_spawn_exits
         regions_raw = add_spawn_exits(regions_raw)
 
         self.dungeon = {name: body.get("dungeon") for name, body in regions_raw.items()}
         self.exits = [(r, t, src) for r, body in regions_raw.items() for t, src in body.get("exits", {}).items()]
-        self.events = []  # (name, region, rule, key dungeon or None, boss)
-        for r, body in regions_raw.items():
-            for e, src in body.get("events", {}).items():
-                k = key_region.get(r) if e not in key_events else None
-                self.events.append((e, r, src, k, k is not None and e in self.kds[k].boss_events))
+        # (name, region, rule, where, Lua condition of its existence)
+        self.events = [(e, r, src, "", "true") for r, body in regions_raw.items()
+                       for e, src in body.get("events", {}).items()] + key_events
+        # pre-completed dungeons: their boss-clear events hold from the start (World.__init__)
+        self.precompleted = precompleted_mod.data()
+        for dungeon, body in self.precompleted.items():
+            self.events += [(e, World.ROOT, "True", "", f"pre({lua_str(dungeon)})") for e in body.get("events", [])]
+        # dungeon entrances (World.set_entrances): the exits through each dungeon's door, swapped by the settings
+        self.entrances = entrances_mod.dungeons()
+        doors = {(b["outside"], b["lobby"]): ("in", d) for d, b in self.entrances.items()}
+        doors.update({(b["lobby"], b["outside"]): ("out", d) for d, b in self.entrances.items()})
+        self.exit_tags = [doors.get((r, t)) for r, t, _ in self.exits]
+        for tag in doors.values():
+            if self.exit_tags.count(tag) != 1:
+                raise ValueError(f"entrances.json: expected one exit for {tag}")
+        self.box = {r: b for b, regions in (groups or {}).items() for r in regions}  # region -> map box
         self.locations: list[GLoc] = []
         bodies = [(n, r, b) for r, body in regions_raw.items() for n, b in body.get("locations", {}).items()]
         bodies += [(n, b.get("region", ""), b) for n, b in extra.items()]
         for name, region, body in bodies:
             if isinstance(body, str):
                 body = {"rule": body}
-            k = key_region.get(region)
-            loc = GLoc(name, region, body, self.dungeon[region], key_chests.get(name), k)
-            if k is not None:
-                kd = self.kds[k]
-                loc.boss = name in kd.boss
-                room = body.get("key_room", key_rooms.get(name))
-                src = str(body.get("rule", "True"))
-                loc.key_spot = (region == kd.region and room is not None and room in kd.key_rooms
-                                and bool(body.get("hashes")) and body.get("kind", "general") == "general"
-                                and not any(body.get(f) for f in ("pickup", "scrub", "skulltula", "shop", "gift",
-                                                                  "ocarina"))
-                                and (src.strip() == "True" or keys_mod.conjuncts(src) <= keys_mod.conjuncts(kd.rule)))
+            loc = GLoc(name, region, body, self.dungeon[region], key_chests.get(name))
             self.locations.append(loc)
         order = {r: i for i, r in enumerate(regions_raw)}
-        self.locations.sort(key=lambda loc: order[loc.region])  # one block per region (pin visibility)
+        box_order: dict[str, int] = {}
+        for r in regions_raw:
+            box_order.setdefault(self.box_of(r), len(box_order))
+        # one block per map box (pin visibility)
+        self.locations.sort(key=lambda loc: (box_order[self.box_of(loc.region)], order[loc.region]))
         mw = self.max_world
         self.logic_items = mw.logic_items
         event_names = {e[0] for e in self.events}
         usable = {n: b["use"] for n, b in self.logic_items.items() if b.get("use")}
-        self.rules = LuaRules(self.logic_items, event_names, mw.compiler.helper_src, usable)
+        self.rules = LuaRules(self.logic_items, event_names, mw.compiler.helper_src, usable, self.kds)
         # trade-only logic items: every actor that gives them is a trade item
         givers: dict[str, list[bool]] = {}
         for name, body in _read_json(data_dir / "items.json")["actors"].items():
@@ -291,17 +360,35 @@ class GenericWorld:
                 givers.setdefault(body["logic"], []).append(bool(body.get("trade")))
         self.gates = dict(GATES, **{logic: "trade" for logic, trade in givers.items() if all(trade)})
 
+    def box_of(self, region: str) -> str:
+        return self.box.get(region, region)
+
+    @staticmethod
+    def vanilla_expr(kind: str, k: int) -> str:
+        """Lua expression: are the dungeon's keys of this kind in their vanilla places (not items)?"""
+        mode = S(keys_mod.SETTING[kind]) if kind == keys_mod.SMALL else f"boss_mode({k + 1})"
+        return f'({mode} == "vanilla")'
+
     # ------------------------------------------------------------------ visibility (World._add_location)
     def shuffle_expr(self, loc: GLoc) -> str:
         """Lua expression: is the location a check (shuffled, not a start location) with the settings S."""
         b = loc.body
-        if loc.key_kind:
-            return f'({S(keys_mod.SETTING[loc.key_kind])} ~= "vanilla")'
+        if loc.dungeon in self.precompleted:  # junk inside a pre-completed dungeon: nothing to check
+            inside = l_not(f"pre({lua_str(loc.dungeon)})")
+            return l_and([self._shuffle_expr(loc), inside])
+        return self._shuffle_expr(loc)
+
+    def _shuffle_expr(self, loc: GLoc) -> str:
+        b = loc.body
+        if loc.key:
+            return l_not(self.vanilla_expr(*loc.key))
         e = "true" if b.get("shuffle", bool(b.get("hashes"))) else "false"
         if b.get("dungeon_item"):
             e = l_and([f'({S("maps_compasses")} ~= "vanilla")', e])
         pickup = b.get("pickup")
-        if pickup == "item":
+        if pickup == "key":
+            e = l_and([f'SHUFFLED_KEYS[{S("small_keys")}]', f'({S("key_locations")} == "ground")'])
+        elif pickup == "item":
             e = S("shuffle_gifts")
         elif pickup:
             e = l_or([f'({S("shuffle_hearts")} == "all")',
@@ -309,8 +396,9 @@ class GenericWorld:
         if b.get("scrub"):
             e = S("shuffle_scrubs")
         if b.get("skulltula"):
-            e = l_or([f'({S("shuffle_skulltulas")} == "all")',
-                      f'({S("shuffle_skulltulas")} == "overworld")' if loc.dungeon is None else "false"])
+            e = self.area_expr("shuffle_skulltulas", loc)
+        if b.get("pot"):
+            e = self.area_expr(BREAKABLE_SETTINGS[b.get("breakable", "pot")], loc)
         if b.get("shop"):
             e = f"(shops() >= {int(b['shop'])})"
         if b.get("ocarina"):
@@ -321,7 +409,9 @@ class GenericWorld:
             e = S("shuffle_gifts")
         if loc.name == GERUDO_CARD_LOCATION:
             e = l_and([e, f'({S("gerudo_card")} ~= "vanilla")'])
-        start = []
+        if b.get("setting"):
+            e = l_and([e, S(b["setting"])])
+        start = [f"pre({lua_str(d)})" for d, body in self.precompleted.items() if body["boss"] == loc.name]
         if loc.name in OPEN_DOOR_START:
             start.append(S("open_door_of_time"))
         if loc.name in SKIP_CHILD_ZELDA:
@@ -332,11 +422,21 @@ class GenericWorld:
             e = l_and([e, l_not(l_or(start))])
         return e
 
-    def rule_expr(self, src, k: int | None, spot: bool, boss: bool) -> str:
-        e = self.rules.expr(src)
-        if k is None:
-            return e
-        return l_and([e, f"key_ok({k + 1}, {'true' if spot else 'false'}, {'true' if boss else 'false'}, age)"])
+    @staticmethod
+    def area_expr(setting: str, loc: GLoc) -> str:
+        """off / overworld / dungeons / all setting (Gold Skulltulas, pots...)."""
+        return l_or([f'({S(setting)} == "all")',
+                     f'({S(setting)} == {lua_str("overworld" if loc.dungeon is None else "dungeons")})'])
+
+    def rule_expr(self, src, name: str, where: str | None = None) -> str:
+        """Lua expression of the rule of a location or event; behind a boss door it also asks for the boss key,
+        unless the rule already does (World._vanilla_boss and _key_rule). where: see LuaRules (default: name)."""
+        e = self.rules.expr(src, name if where is None else where)
+        for k, kd in enumerate(self.kds):
+            if (kd.boss_key and name in kd.boss + kd.boss_events
+                    and not keys_mod.mentions(str(src), keys_mod.BOSS, kd.name)):
+                e = l_and([e, self.rules.boss_key(k)])
+        return e
 
 
 LUA_RUNTIME = r"""
@@ -363,22 +463,41 @@ function hearts() return 3 + (C["Heart_Container"] or 0) + math.floor((C["Heart_
 function shops() return tonumber(S["shuffle_shops"]) or 0 end
 function skip_rauru() return S["skip_cutscenes"] == "safe" or S["shuffle_rewards"] ~= "vanilla" end
 
-local SHUFFLED_KEYS = {own_dungeon = true, any_dungeon = true, random = true}
--- extra rule of a dungeon with keys (World._key_rule): k = KD index, spot = own_dungeon key spot, boss = behind
--- the boss door
-function key_ok(k, spot, boss, age)
-  local d = KD[k]
-  local sm = S["small_keys"]
-  if SHUFFLED_KEYS[sm] then
-    if spot and sm == "own_dungeon" then
-      if not d.rule(age) then return false end
-    else
-      local n = d.small + ((sm == "any_dungeon" or sm == "random") and d.free or 0)
-      if not has(d.sk, n) then return false end
+SHUFFLED_KEYS = {own_dungeon = true, any_dungeon = true, random = true}
+
+-- is a dungeon pre-completed (its toggle in the settings)?
+function pre(d) return S[PRE[d]] == true end
+
+-- mode of a dungeon's boss key (World.boss_mode); "condition": given by stones, medallions, rewards or hearts
+function boss_mode(k)
+  local g = S["ganon_boss_key"]
+  if not KD[k].ganon or g == "boss_keys" then return S["boss_keys"] end
+  return COUNT_CONDITIONS[g] and "condition" or g
+end
+
+-- small key term of a rule (World._key_terms): v = keys asked with vanilla keys, s = with shuffled keys
+function small_key(k, v, s)
+  local mode = S["small_keys"]
+  if KD[k].pre and SHUFFLED_KEYS[mode] and pre(KD[k].pre) then return true end -- given at the start
+  if mode == "vanilla" then
+    local n = 0
+    for _, e in ipairs(KD[k].small_events) do
+      if EV[e] then n = n + 1 end
     end
+    return n >= v
   end
-  if boss and d.bk and SHUFFLED_KEYS[S["boss_keys"]] then return has(d.bk) end
-  return true
+  if SHUFFLED_KEYS[mode] then return s <= 0 or has(KD[k].small, s) end
+  return true -- removed
+end
+
+-- boss key term of a rule
+function boss_key(k, age)
+  local mode = boss_mode(k)
+  if KD[k].pre and SHUFFLED_KEYS[mode] and pre(KD[k].pre) then return true end -- given at the start
+  if mode == "vanilla" then return ev(KD[k].boss_event) end
+  if mode == "condition" then return H[GANON_KEY_HELPER](age) end
+  if SHUFFLED_KEYS[mode] then return has(KD[k].boss) end
+  return true -- removed
 end
 
 local function read_settings(parts)
@@ -402,13 +521,39 @@ local function read_settings(parts)
   end
 end
 
+-- exits of the region search: the dungeon doors swapped by the entrance settings (World.set_entrances)
+local function active_exits()
+  if not S["shuffle_dungeon_entrances"] then return EXITS end
+  local map, guest = {}, {}
+  for name, e in pairs(ENTRANCES) do
+    local d = S[e.code] or name
+    if not ENTRANCES[d] then d = name end
+    map[name] = d
+    if d ~= name then guest[d] = true end
+  end
+  local out = {}
+  for _, x in ipairs(EXITS) do
+    local drop = (x[4] == "in" and map[x[5]] ~= x[5]) or (x[4] == "out" and guest[x[5]])
+    if not drop then out[#out + 1] = x end
+  end
+  for name, e in pairs(ENTRANCES) do
+    local d = map[name]
+    if d ~= name then
+      out[#out + 1] = {e.outside, ENTRANCES[d].lobby, e.rules[d] or function() return false end}
+      out[#out + 1] = {ENTRANCES[d].lobby, e.outside, function() return true end}
+    end
+  end
+  return out
+end
+
 local function update()
   local parts = {}
   read_settings(parts)
   for _, code in ipairs(CODES) do
     local n = count_of(code)
     local gate = GATE[code]
-    if (gate == "hearts" and S["bridge"] ~= "hearts") or (gate == "trade" and not S["adult_trade_sequence"]) then
+    if (gate == "hearts" and S["bridge"] ~= "hearts" and S["ganon_boss_key"] ~= "hearts")
+        or (gate == "trade" and not S["adult_trade_sequence"]) then
       n = 0
     end
     C[code] = n
@@ -420,10 +565,11 @@ local function update()
   for i, l in ipairs(LOCS) do VIS[i] = l[3]() and true or false end
   EV = {}
   REACH = {child = {Root = true}, adult = {Root = true}}
+  local exits = active_exits()
   local changed = true
   while changed do
     changed = false
-    for _, e in ipairs(EXITS) do
+    for _, e in ipairs(exits) do
       for _, age in ipairs(AGES) do
         local r = REACH[age]
         if r[e[1]] and not r[e[2]] and e[3](age) then
@@ -433,7 +579,7 @@ local function update()
       end
     end
     for _, e in ipairs(EVENTS) do
-      if not EV[e[1]] then
+      if not EV[e[1]] and (not e[4] or e[4]()) then
         for _, age in ipairs(AGES) do
           if REACH[age][e[2]] and e[3](age) then
             EV[e[1]] = true
@@ -462,6 +608,15 @@ function ootrr_vis(index)
   return VIS[tonumber(index)] == true
 end
 
+-- visibility rule of a pin with sections that do not follow each other: "$ootrr_list_vis|<index>|<index>|..."
+function ootrr_list_vis(...)
+  update()
+  for _, i in ipairs({...}) do
+    if VIS[tonumber(i)] then return true end
+  end
+  return false
+end
+
 -- visibility rule of a map pin: "$ootrr_region_vis|<first index>|<last index>"
 function ootrr_region_vis(first, last)
   update()
@@ -481,8 +636,12 @@ def build_logic_lua(gw: GenericWorld, kinds: dict[str, str], settings: list[tupl
     out.append("CODES = {" + ", ".join(lua_str(c) for c in kinds) + "}")
     out.append("GATE = {" + ", ".join(f"[{lua_str(c)}] = {lua_str(g)}" for c, g in gw.gates.items()) + "}")
     out.append(f"ADULT_SPAWN = {adult_default()}")
-    out.append("SETTING_DEFAULTS = {" + ", ".join(
-        f"[{lua_str(n)}] = {lua_value(d)}" for n, (d, _, _) in SETTINGS.items()) + "}")
+    defaults = {n: d for n, (d, _, _) in SETTINGS.items()}
+    defaults.update({precompleted_setting(d): False for d in gw.precompleted})
+    defaults.update({entrance_setting(e): e for e in gw.entrances})
+    out.append("SETTING_DEFAULTS = {" + ", ".join(f"[{lua_str(n)}] = {lua_value(d)}" for n, d in defaults.items()) + "}")
+    out.append("PRE = {" + ", ".join(f"[{lua_str(d)}] = {lua_str(precompleted_setting(d))}" for d in gw.precompleted)
+               + "}")
     out.append("SETTING_ITEMS = {")
     for name, kind, values in settings:
         vals = "{" + ", ".join(lua_value(v) for v in values) + "}" if values else "nil"
@@ -491,27 +650,45 @@ def build_logic_lua(gw: GenericWorld, kinds: dict[str, str], settings: list[tupl
     out.append("H = {}")
     for name, src in tr.helpers.items():
         out.append(f"H[{lua_str(name)}] = {fn(tr.expr(src))}")
+    out.append(f"GANON_KEY_HELPER = {lua_str(GANON_KEY_HELPER)}")
+    out.append("COUNT_CONDITIONS = {" + ", ".join(f"{c} = true" for c in COUNT_LIMITS) + "}")
     out.append("KD = {")
-    for kd in gw.kds:
-        bk = lua_str(keys_mod.logic_name(keys_mod.BOSS, kd.name)) if kd.boss_key else "nil"
-        out.append(f"  {{sk = {lua_str(keys_mod.logic_name(keys_mod.SMALL, kd.name))}, small = {len(kd.small)}, "
-                   f"free = {len(kd.freestanding)}, bk = {bk}, rule = {fn(tr.expr(kd.rule))}}}, -- {kd.name}")
+    for k, kd in enumerate(gw.kds):
+        parts = [f"small = {lua_str(keys_mod.logic_name(keys_mod.SMALL, kd.name))}",
+                 "small_events = {" + ", ".join(map(lua_str, keys_mod.vanilla_small_events(kd))) + "}"]
+        if kd.boss_key:
+            parts += [f"boss = {lua_str(keys_mod.logic_name(keys_mod.BOSS, kd.name))}",
+                      f"boss_event = {lua_str(keys_mod.vanilla_boss_event(kd))}"]
+        if k == gw.ganon:
+            parts.append("ganon = true")
+        if kd.name in gw.precompleted:
+            parts.append(f"pre = {lua_str(kd.name)}")
+        out.append(f"  {{{', '.join(parts)}}}, -- {kd.name}")
     out.append("}")
     out.append("EXITS = {")
-    for src, dst, rule in gw.exits:
+    for (src, dst, rule), tag in zip(gw.exits, gw.exit_tags):
         body = tr.expr(rule)
-        if body != "false":
-            out.append(f"  {{{lua_str(src)}, {lua_str(dst)}, {fn(body)}}},")
+        if body != "false" or tag:
+            extra = f", {lua_str(tag[0])}, {lua_str(tag[1])}" if tag else ""
+            out.append(f"  {{{lua_str(src)}, {lua_str(dst)}, {fn(body)}{extra}}},")
+    out.append("}")
+    out.append("ENTRANCES = {")
+    for entrance, body in gw.entrances.items():
+        rules = ", ".join(f"[{lua_str(d)}] = {fn(tr.expr(entrances_mod.exit_rule(entrance, d)))}"
+                          for d in gw.entrances if d != entrance and entrances_mod.compatible(entrance, d))
+        out.append(f"  [{lua_str(entrance)}] = {{code = {lua_str(entrance_setting(entrance))}, "
+                   f"outside = {lua_str(body['outside'])}, lobby = {lua_str(body['lobby'])}, rules = {{{rules}}}}},")
     out.append("}")
     out.append("EVENTS = {")
-    for name, region, rule, k, boss in gw.events:
-        body = gw.rule_expr(rule, k, False, boss)
+    for name, region, rule, where, exists in gw.events:
+        body = gw.rule_expr(rule, name, where)
         if body != "false":
-            out.append(f"  {{{lua_str(name)}, {lua_str(region)}, {fn(body)}}},")
+            cond = "" if exists == "true" else f", function() return {exists} end"
+            out.append(f"  {{{lua_str(name)}, {lua_str(region)}, {fn(body)}{cond}}},")
     out.append("}")
     out.append("LOCS = {")
     for i, loc in enumerate(gw.locations, 1):
-        rule = gw.rule_expr(loc.body.get("rule", "True"), loc.kd, loc.key_spot, loc.boss)
+        rule = gw.rule_expr(loc.body.get("rule", "True"), loc.name)
         out.append(f"  {{{lua_str(loc.region)}, {fn(rule)}, function() return {gw.shuffle_expr(loc)} end}},"
                    f" -- {i} {loc.name}")
     out.append("}")
@@ -614,7 +791,7 @@ SHORT = {  # icon text (one or two lines of up to 5 characters)
     "Light_Medallion": ["LIGHT"],
 }
 DUNGEON_SHORT = {"Forest_Temple": "FRST", "Fire_Temple": "FIRE", "Water_Temple": "WATR", "Shadow_Temple": "SHDW",
-                 "Spirit_Temple": "SPRT", "Bottom_of_the_Well": "BOTW", "Gerudo_Training_Ground": "GTG",
+                 "Spirit_Temple": "SPRT", "Bottom_of_the_Well": "BOTW", "Gerudo_Proving_Grounds": "GPG",
                  "Ganons_Castle": "GANON"}
 STAGE_SHORT = {"Item_Hookshot": ["HOOK", "SHOT"], "Item_Longshot": ["LONG", "SHOT"],
                "Item_Gauntlet_Goron": ["GORON", "BRACE"], "Item_Gauntlet_Silver": ["SILV", "GAUNT"],
@@ -622,7 +799,7 @@ STAGE_SHORT = {"Item_Hookshot": ["HOOK", "SHOT"], "Item_Longshot": ["LONG", "SHO
                "Item_Scale_Gold": ["GOLD", "SCALE"]}
 COLORS = {"equipment": ("#2c4a6e", "#8fb4e0"), "song": ("#4b2f6e", "#c3a2f0"), "reward": ("#2f5e3a", "#9fdcae"),
           "key": ("#6e5a20", "#f0d57a"), "heart": ("#6e2c38", "#f09aa8"),
-          "setting": ("#3a3f4a", "#c0c6d2")}
+          "setting": ("#3a3f4a", "#c0c6d2"), "entrance": ("#3a4a3f", "#b0dcc0")}
 
 
 def label(code: str) -> str:
@@ -740,11 +917,51 @@ SETTING_SHORT = {
     "starting_age": "AGE", "shuffle_songs": "SONGS", "cucco_count": "CUCCO", "big_poe_count": "POES",
     "complete_mask_quest": ["MASK", "DONE"], "fast_bunny_hood": ["BUNNY", "FAST"], "blue_fire_arrows": ["BLUE", "FIRE"],
     "small_keys": "KEYS", "boss_keys": "BOSS", "gerudo_card": "CARD", "gerudo_fortress": "FORT", "logic": "LOGIC",
+    "skip_trials": ["SKIP", "TRIAL"], "ganon_boss_key": "GANON", "ganon_boss_key_count": "GANON",
+    "key_locations": ["KEY", "SPOTS"], "skulltula_reward_100": ["SKULL", "100"],
+    "shuffle_dungeon_entrances": ["DUNG", "ENTR"], "shuffle_pots": "POTS", "shuffle_crates": "CRATE",
+    "shuffle_grass": "GRASS", "shuffle_rocks": "ROCKS", "free_scarecrow": ["SCARE", "CROW"],
 }
 VALUE_SHORT = {"closed": "CLOSE", "closed_deku": "DEKU", "vanilla": "VANIL", "medallions": "MEDAL",
-               "dungeons": "DUNG", "start_with": "START", "shuffle": "SHUF", "shuffled": "SHUF", "removed": "NONE",
+               "dungeons": "DUNG", "start_with": "START", "shuffle": "SHUF", "shuffled": "SHUF",
                "freestanding": "FREE", "overworld": "OVERW", "own_dungeon": "OWN", "any_dungeon": "ANY",
-               "random": "RAND", "normal": "NORM", "glitchless": "GLTCH"}
+               "boss_keys": "BOSSK", "stones": "STONE", "removed": "NONE", "random": "RAND", "normal": "NORM", "glitchless": "GLTCH",
+               "chests": "CHEST", "ground": "GRND", "off": "OFF"}
+
+
+DUNGEON_ABBR = {"Deku Tree": "DEKU", "Dodongos Cavern": "DODON", "Jabu Jabus Belly": "JABU", "Forest Temple": "FRST",
+               "Fire Temple": "FIRE", "Water Temple": "WATR", "Shadow Temple": "SHDW", "Spirit Temple": "SPRT",
+               "Bottom of the Well": "BOTW", "Ice Cavern": "ICE", "Gerudo Proving Grounds": "GPG",
+               "Ganons Castle": "GANON"}
+
+
+def dungeon_abbr(name: str) -> str:
+    return DUNGEON_ABBR.get(name, name.upper()[:5])
+
+
+def tracker_setting_items(gw: GenericWorld, images: dict[str, bytes]) -> tuple[list, list[tuple]]:
+    """Settings of the tracker itself: a toggle per pre-completed dungeon (the seed draws them from
+    precompleted_dungeons) and, for shuffle_dungeon_entrances, the dungeon found behind each entrance."""
+    items, table = [], []
+    for d in gw.precompleted:
+        name = precompleted_setting(d)
+        img = f"images/settings/{name}.png"
+        images[img] = icon(["DONE", dungeon_abbr(d)], "setting")
+        items.append({"name": f"{d}: pre-completed (on / off)", "type": "toggle", "img": img,
+                      "codes": SETTING_PREFIX + name})
+        table.append((name, "bool", None))
+    for e in gw.entrances:
+        name = entrance_setting(e)
+        values = [e] + [d for d in gw.entrances if d != e and entrances_mod.compatible(e, d)]
+        stages = []
+        for v in values:
+            img = f"images/settings/{name}_{code_name(v)}.png"
+            images[img] = icon([dungeon_abbr(e), dungeon_abbr(v)], "entrance")
+            stages.append({"name": f"{e} entrance: {v} behind it", "img": img, "codes": SETTING_PREFIX + name})
+        items.append({"name": f"{e} entrance", "type": "progressive", "loop": True, "allow_disabled": False,
+                      "stages": stages})
+        table.append((name, "enum", values))
+    return items, table
 
 
 def setting_items(used: set[str], images: dict[str, bytes]) -> tuple[list, list[tuple], dict[str, object]]:
@@ -763,7 +980,7 @@ def setting_items(used: set[str], images: dict[str, bytes]) -> tuple[list, list[
             items.append({"name": f"{title} (on / off)", "type": "toggle", "img": img, "codes": code})
             table.append((name, "bool", None))
         elif allowed is int:
-            lo, hi = INT_RANGES.get(name, (0, BRIDGE_COUNT_MAX))
+            lo, hi = INT_RANGES.get(name, (0, COUNT_MAX))
             img = f"images/settings/{name}.png"
             images[img] = icon([head[0], "#"], "setting")
             items.append({"name": title, "type": "consumable", "img": img, "codes": code,
@@ -807,8 +1024,14 @@ def build_layouts(kinds: dict[str, str], settings: list[tuple]) -> dict:
     items_panel = {"type": "array", "orientation": "vertical", "margin": "4,4", "content": [
         group("Items", item_rows(equip)), group("Songs", item_rows(songs, 6)),
         group("Stones & Medallions", item_rows(rewards, 9)), group("Dungeon keys", item_rows(keys, 8))]}
+    names = [s[0] for s in settings]
+    pre = [n for n in names if n.startswith(PRECOMPLETED_PREFIX)]
+    ent = [n for n in names if n.startswith(ENTRANCE_PREFIX)]
+    plain = [n for n in names if n not in pre and n not in ent]
     settings_panel = {"type": "array", "orientation": "vertical", "margin": "4,4", "content": [
-        group("Settings (click to change)", item_rows([SETTING_PREFIX + s[0] for s in settings], 6))]}
+        group("Settings (click to change)", item_rows([SETTING_PREFIX + n for n in plain], 6)),
+        group("Pre-completed dungeons", item_rows([SETTING_PREFIX + n for n in pre], 6)),
+        group("Dungeon entrances (dungeon behind each)", item_rows([SETTING_PREFIX + n for n in ent], 6))]}
     left = {"type": "tabbed", "dock": "left", "tabs": [{"title": "Items", "content": items_panel},
                                                        {"title": "Settings", "content": settings_panel}]}
     return {
@@ -819,10 +1042,16 @@ def build_layouts(kinds: dict[str, str], settings: list[tuple]) -> dict:
 
 
 # ----------------------------------------------------------------------------------------------- map
+def load_map() -> dict:
+    return json.loads(MAP_FILE.read_text(encoding="utf-8"))
+
+
 def place_regions(gw: GenericWorld, layout: dict) -> dict[str, tuple[int, int]]:
-    cells = {name: tuple(pos) for name, pos in layout["regions"].items() if name in gw.dungeon}
+    """{map box (region or group of regions): cell}"""
+    boxes = list(dict.fromkeys(gw.box_of(r) for r in gw.dungeon))
+    cells = {name: tuple(pos) for name, pos in layout["regions"].items() if name in boxes}
     skip = set(layout.get("skip", []))
-    missing = [r for r in gw.dungeon if r not in cells and r not in skip]
+    missing = [b for b in boxes if b not in cells and b not in skip]
     if missing:
         cols = max(c for c, _ in cells.values()) + 1 if cells else 8
         row = max(r for _, r in cells.values()) + 1 if cells else 0
@@ -848,14 +1077,16 @@ def draw_map(gw: GenericWorld, cells: dict[str, tuple[int, int]], cell: tuple[in
         return MARGIN + c * cw + cw // 2, MARGIN + r * ch + ch // 2
 
     drawn: set[frozenset] = set()
+    dungeon_box = {gw.box_of(r): bool(d) for r, d in gw.dungeon.items()}
     for a, b, _ in gw.exits:
+        a, b = gw.box_of(a), gw.box_of(b)
         if a in cells and b in cells and a != b and frozenset((a, b)) not in drawn:
             drawn.add(frozenset((a, b)))
             canvas.line(*center(a), *center(b), "#4a5670")
     pins = {}
     for name in cells:
         x, y = center(name)
-        fill, border = ("#4a2c3c", "#d58aa6") if gw.dungeon[name] else ("#2c3a54", "#8aa6d5")
+        fill, border = ("#4a2c3c", "#d58aa6") if dungeon_box[name] else ("#2c3a54", "#8aa6d5")
         if not counts.get(name):
             fill, border = ("#262b36", "#5a6274")
         x0, y0 = x - BOX_W // 2, y - BOX_H // 2
@@ -878,22 +1109,24 @@ def build_pack(gw: GenericWorld) -> dict[str, bytes]:
     build_logic_lua(gw, kinds, [])  # first pass: collects the settings named by the rules
     used = set(STRUCTURAL) | gw.rules.used_settings
     sitems, stable, sdefaults = setting_items(used, images)
+    titems, ttable = tracker_setting_items(gw, images)
+    sitems, stable = sitems + titems, stable + ttable
     logic = build_logic_lua(gw, kinds, stable)
 
-    layout = json.loads(MAP_FILE.read_text(encoding="utf-8"))
+    layout = load_map()
     cells = place_regions(gw, layout)
-    counts = Counter(loc.region for loc in gw.locations)
+    counts = Counter(gw.box_of(loc.region) for loc in gw.locations)
     map_png, pins = draw_map(gw, cells, tuple(layout["cell"]), counts)
     images["images/map.png"] = map_png
 
-    by_region: dict[str, list[int]] = {}
+    by_box: dict[str, list[int]] = {}
     for i, loc in enumerate(gw.locations, 1):
-        by_region.setdefault(loc.region, []).append(i)
+        by_box.setdefault(gw.box_of(loc.region), []).append(i)
     locations = []
-    for region, idx in by_region.items():
-        x, y = pins.get(region, (MARGIN, MARGIN))
+    for box, idx in by_box.items():
+        x, y = pins.get(box, (MARGIN, MARGIN))
         locations.append({
-            "name": region,
+            "name": box,
             "map_locations": [{"map": MAP_NAME, "x": x, "y": y}],
             "visibility_rules": [f"$ootrr_region_vis|{idx[0]}|{idx[-1]}"],
             "sections": [{"name": gw.locations[i - 1].name, "item_count": 1,
@@ -954,7 +1187,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--data", help=argparse.SUPPRESS)  # other data folder (tests)
     args = p.parse_args(argv)
 
-    gw = GenericWorld(Path(args.data) if args.data else DATA_DIR)
+    gw = GenericWorld(Path(args.data) if args.data else DATA_DIR, load_map()["groups"])
     files = build_pack(gw)
     out = Path(args.out)
     folder = out / PACK_NAME

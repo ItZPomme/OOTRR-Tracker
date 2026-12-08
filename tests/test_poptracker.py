@@ -7,7 +7,7 @@ import unittest
 from collections import Counter
 
 from ootrr_tracker import poptracker as pt  # first: puts the OOTRR checkout on sys.path
-from ootrr import settings as settings_mod
+from ootrr import entrances as entrances_mod, precompleted as precompleted_mod, settings as settings_mod
 from ootrr.search import State
 from ootrr.starting import resolve
 from ootrr.world import World
@@ -24,7 +24,7 @@ FILES = None
 def pack():
     global GW, FILES
     if GW is None:
-        GW = pt.GenericWorld()
+        GW = pt.GenericWorld(groups=pt.load_map()["groups"])
         FILES = pt.build_pack(GW)
     return GW, FILES
 
@@ -46,11 +46,13 @@ class PackTest(unittest.TestCase):
         self.assertEqual(sections, [loc.name for loc in gw.locations])
         self.assertEqual(len(set(sections)), len(sections))
         # every location of a world with every check on is in the pack
-        world = World(settings_mod.build(dict(pt.MAX_SETTINGS, shuffle_skulltulas="all", shuffle_shops="4")))
+        world = World(settings_mod.build(dict(pt.MAX_SETTINGS, shuffle_skulltulas="all", shuffle_shops="4",
+                                              key_locations="ground", skulltula_reward_100=True,
+                                              **{s: "all" for s in pt.BREAKABLE_FILES})))
         self.assertLessEqual(set(world.locations), set(sections))
 
 
-def random_settings(rng, table):
+def random_settings(rng, table, forced):
     while True:
         cfg = {}
         for name, kind, values in table:
@@ -58,15 +60,21 @@ def random_settings(rng, table):
                 cfg[name] = rng.random() < 0.5
             elif kind == "enum":
                 cfg[name] = rng.choice(values)
+        cfg.update(forced)
         for name, kind, _ in table:
             if kind == "int":
-                lo, hi = settings_mod.INT_RANGES.get(name, (0, {"stones": 3, "medallions": 6, "dungeons": 9}.get(
-                    cfg.get("bridge"), 20)))
+                condition = next((c for c, count in settings_mod.COUNT_SETTINGS.items() if count == name), None)
+                lo, hi = settings_mod.INT_RANGES.get(name, (0, settings_mod.COUNT_LIMITS.get(cfg.get(condition), 20)))
                 cfg[name] = rng.randint(lo, hi)
+        real = {k: v for k, v in cfg.items() if k in settings_mod.SETTINGS}  # without the tracker's own settings
         try:
-            return cfg, settings_mod.build(resolve(settings_mod.build(cfg), 0))
+            settings = settings_mod.build(resolve(settings_mod.build(real), 0))
         except settings_mod.SettingsError:
             continue
+        # pre-completed dungeons: the tracker's toggles (the seed draws them from precompleted_dungeons)
+        settings[precompleted_mod.MASK] = sum(1 << i for i, d in enumerate(precompleted_mod.dungeons())
+                                              if cfg.get(pt.precompleted_setting(d)))
+        return cfg, settings
 
 
 @unittest.skipIf(LuaRuntime is None, "lupa not installed")
@@ -109,28 +117,42 @@ class LuaLogicTest(unittest.TestCase):
         lua.execute(files["scripts/logic.lua"].decode())
         table = [(s[1], s[2], list(s[3].values()) if s[3] else None) for s in lua.globals().SETTING_ITEMS.values()]
         values = {name: vals for name, kind, vals in table if kind == "enum"}
-        for _ in range(25):
-            raw, settings = random_settings(rng, table)
+        # every small key mode with every Ganon's Castle boss key mode, and every boss key mode
+        small, boss, ganon = (values[n] for n in ("small_keys", "boss_keys", "ganon_boss_key"))
+        modes = [{"small_keys": s, "ganon_boss_key": g, "boss_keys": boss[(i + j) % len(boss)]}
+                 for i, s in enumerate(small) for j, g in enumerate(ganon)]
+        for forced in modes:
+            raw, settings = random_settings(rng, table, forced)
             cfg.clear()
             cfg.update(raw)
             world = World(settings)
+            # dungeon entrances: a drawn mapping, set on the tracker's entrance settings
+            mapping = entrances_mod.draw(rng) if settings["shuffle_dungeon_entrances"] else {}
+            world.set_entrances(mapping)
+            for e in gw.entrances:
+                cfg[pt.entrance_setting(e)] = mapping.get(e, e)
             shown = {gw.locations[i - 1].name for i in range(1, len(gw.locations) + 1)
                      if lua.globals().ootrr_vis(str(i))}
-            expected = {l.name for l in world.locations.values() if l.shuffle and l.region != World.ROOT}
+            junk = {l.name for l in world.precompleted_locations()}  # hidden: nothing to check there
+            expected = {l.name for l in world.locations.values()
+                        if l.shuffle and l.region != World.ROOT and l.name not in junk}
             self.assertEqual(shown, expected, raw)
             index = {loc.name: i for i, loc in enumerate(gw.locations, 1)}
-            for _ in range(15):
-                density = rng.random()
+            for _ in range(10):
+                density = rng.random() ** 0.5  # dense inventories reach the dungeons
                 inv.clear()
-                inv.update({c: rng.randint(0, n) for c, n in maxima.items() if rng.random() < density})
+                inv.update({c: rng.randint(1, n) for c, n in maxima.items() if rng.random() < density})
                 gated = {k: v for k, v in inv.items() if v and world.items and k in world.logic_items
-                         and not (k in gw.gates and ((gw.gates[k] == "hearts" and settings["bridge"] != "hearts")
+                         and not (k in gw.gates and ((gw.gates[k] == "hearts" and "hearts" not in (settings["bridge"],
+                                                                                          settings["ganon_boss_key"]))
                                                      or (gw.gates[k] == "trade"
                                                          and not settings["adult_trade_sequence"])))}
                 st = self.oracle(world, gated)
                 for name in expected:
                     self.assertEqual(st.can_reach(world.locations[name]),
                                      lua.globals().ootrr_loc(str(index[name])), (raw, name, inv))
+                for ev in world.events:  # vanilla keys, trials, Triforce...
+                    self.assertEqual(st.items[ev.name] > 0, lua.globals().ev(ev.name), (raw, ev.name, inv))
 
 
 if __name__ == "__main__":

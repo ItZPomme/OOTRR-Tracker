@@ -1,17 +1,23 @@
 {
-  "_doc": "Schematic map of the PopTracker pack (ootrr.tools.poptracker): each region is a box at [column, row] of a grid, roughly where it is in Hyrule (west = Gerudo, north = Death Mountain, east = Zora / forest, south = Lake Hylia). Lines are the exits between drawn regions. A region missing here is put in a free cell of an extra row (the tool prints a warning). Regions in skip are not drawn (start and warp hubs).",
+  "_doc": "Schematic map of the PopTracker pack (ootrr_tracker): each region is a box at [column, row] of a grid, roughly where it is in Hyrule (west = Gerudo, north = Death Mountain, east = Zora / forest, south = Lake Hylia). Lines are the exits between drawn regions. groups = boxes that hold several regions ({box: regions}; a box is placed like a region). A region missing here is put in a free cell of an extra row (the tool prints a warning). Regions in skip are not drawn (start and warp hubs).",
   "cell": [170, 120],
   "skip": ["Root", "Warp Songs"],
+  "groups": {
+    "Deku Tree": ["Deku Tree Lobby", "Deku Tree Upper", "Deku Tree Basement"],
+    "Gerudo Proving Grounds": ["Gerudo Proving Grounds", "GPG Lava Room Front", "GPG Lava Room Back",
+      "GPG Water Room", "GPG Underwater", "GPG Right Maze", "GPG Boulder Room", "GPG Heavy Block Room",
+      "GPG Eye Statue Upper", "GPG Like Like Room", "GPG Eye Statue Lower", "GPG Hammer Room"],
+    "Ganons Castle": ["Ganons Castle Lobby", "Ganons Castle Forest Trial", "Ganons Castle Water Trial",
+      "Ganons Castle Shadow Trial", "Ganons Castle Fire Trial", "Ganons Castle Light Trial",
+      "Ganons Castle Spirit Trial", "Ganons Castle Tower"]
+  },
   "regions": {
-    "Spirit Temple Adult":     [0, 0],
-    "Spirit Temple Child":     [1, 0],
     "Ganons Castle":           [3, 0],
     "DMC Upper":               [5, 0],
     "DMC Central":             [6, 0],
-    "Fire Temple Lower":       [7, 0],
-    "Fire Temple Upper":       [8, 0],
+    "Fire Temple":             [7, 0],
 
-    "Spirit Temple Lobby":     [0, 1],
+    "Spirit Temple":           [0, 1],
     "Hyrule Castle":           [2, 1],
     "Ganons Castle Grounds":   [3, 1],
     "Beyond Door of Time":     [4, 1],
@@ -20,7 +26,7 @@
     "Goron City":              [7, 1],
 
     "Desert Colossus":         [0, 2],
-    "Gerudo Training Ground":  [1, 2],
+    "Gerudo Proving Grounds":  [1, 2],
     "Market":                  [3, 2],
     "Temple of Time":          [4, 2],
     "Death Mountain Trail":    [5, 2],
