@@ -46,6 +46,8 @@ from ootrr.world import (BREAKABLE_FILES, BREAKABLE_SETTINGS, DATA_DIR, GANON_KE
                          GERUDO_CARD_LOCATION, LINKS_POCKET, OPEN_DOOR_START, SKIP_CHILD_ZELDA, World, _read_json)
 from ootrr.tools.make_icon import png
 
+from . import autotracking
+
 MAP_FILE = Path(__file__).with_name("tracker_map.json")
 
 PACK_NAME = "OoTRR-tracker"
@@ -1105,7 +1107,8 @@ def build_pack(gw: GenericWorld) -> dict[str, bytes]:
     """Every file of the pack: {path in the pack: content}."""
     files: dict[str, bytes] = {}
     images: dict[str, bytes] = {}
-    items, kinds = build_items(gw, item_maxima(gw), images)
+    maxima = item_maxima(gw)
+    items, kinds = build_items(gw, maxima, images)
     build_logic_lua(gw, kinds, [])  # first pass: collects the settings named by the rules
     used = set(STRUCTURAL) | gw.rules.used_settings
     sitems, stable, sdefaults = setting_items(used, images)
@@ -1152,17 +1155,20 @@ def build_pack(gw: GenericWorld) -> dict[str, bytes]:
             "      for i, v in ipairs(s[3]) do if v == d then o.CurrentStage = i - 1 end end",
             "    end",
             "  end",
-            "end"]
+            "end",
+            "",
+            "-- Archipelago autotracking",
+            autotracking.INIT_LINE]
 
     def js(obj) -> bytes:
         return (json.dumps(obj, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
 
-    files["manifest.json"] = js({
+    files["manifest.json"] = js(autotracking.manifest_with_ap({
         "name": "OoTRR Map Tracker", "game_name": "OoTRR (Ocarina of Time, Switch 2 remake)",
         "package_uid": "ootrr_map_tracker", "package_version": __version__, "platform": "switch",
         "author": "OoTRR (generated)", "min_poptracker_version": "0.25.0",
         "variants": {"map": {"display_name": "Map tracker", "flags": []}},
-    })
+    }))
     files["items/items.json"] = js(items)
     files["items/settings.json"] = js(sitems)
     files["maps/maps.json"] = js([{"name": MAP_NAME, "location_size": PIN_SIZE, "location_border_thickness": 2,
@@ -1170,6 +1176,7 @@ def build_pack(gw: GenericWorld) -> dict[str, bytes]:
     files["locations/locations.json"] = js(locations)
     files["layouts/tracker.json"] = js(build_layouts(kinds, stable))
     files["scripts/logic.lua"] = logic.encode("utf-8")
+    files["scripts/autotracking.lua"] = autotracking.generated_lua(gw, kinds, maxima, locations).encode("utf-8")
     files["scripts/init.lua"] = ("\n".join(init) + "\n").encode("utf-8")
     files.update(images)
     return files
@@ -1184,8 +1191,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default="output", help="output folder (default: output)")
     p.add_argument("--install", action="store_true", help=f"copy the zip into {packs_dir()}")
     p.add_argument("--ootrr", metavar="PATH", help="OOTRR checkout to read (default: $OOTRR_PATH, then ../OOTRR)")
+    p.add_argument("--autotrack-pack", metavar="FOLDER",
+                   help="only add (or refresh) the Archipelago autotracking of an existing unzipped pack, "
+                        "e.g. a hand-made one: nothing else of it is changed")
     p.add_argument("--data", help=argparse.SUPPRESS)  # other data folder (tests)
     args = p.parse_args(argv)
+
+    if args.autotrack_pack:
+        for warning in autotracking.add_to_pack(args.autotrack_pack):
+            print(f"warning: {warning}")
+        print(f"Archipelago autotracking added to {args.autotrack_pack}")
+        return 0
 
     gw = GenericWorld(Path(args.data) if args.data else DATA_DIR, load_map()["groups"])
     files = build_pack(gw)

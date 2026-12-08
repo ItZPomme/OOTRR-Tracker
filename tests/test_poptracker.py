@@ -155,5 +155,84 @@ class LuaLogicTest(unittest.TestCase):
                     self.assertEqual(st.items[ev.name] > 0, lua.globals().ev(ev.name), (raw, ev.name, inv))
 
 
+class AutotrackingTest(unittest.TestCase):
+    def test_every_archipelago_id_is_mapped(self):
+        from ootrr import ap_logic
+        gw, files = pack()
+        _, kinds = pt.build_items(gw, pt.item_maxima(gw), {})
+        table = ap_logic.load_table()
+        lua = files["scripts/autotracking.lua"].decode()
+        for name, ap_id in table.location_ids.items():
+            self.assertIn(f"[{ap_id}] = ", lua, name)
+        items = pt.autotracking.item_table(gw, kinds)
+        world = gw.max_world
+        for name, ap_id in table.item_ids.items():
+            info = world.items.get(table.actor(name))
+            if ap_id not in items:  # only items the logic does not use
+                self.assertTrue(info is not None and info.logic is None, name)
+        manifest = json.loads(files["manifest.json"])
+        self.assertEqual(manifest["game_name"], ap_logic.GAME)
+        self.assertIn("ap", manifest["variants"]["map"]["flags"])
+        self.assertIn(pt.autotracking.INIT_LINE, files["scripts/init.lua"].decode())
+
+    @unittest.skipIf(LuaRuntime is None, "lupa not installed")
+    def test_handlers(self):
+        from ootrr import ap_logic
+        gw, files = pack()
+        table = ap_logic.load_table()
+        lua = LuaRuntime()
+        objects = {}
+
+        def find(_self, code):
+            if code not in objects:
+                objects[code] = lua.table_from({"Active": False, "CurrentStage": 0, "AcquiredCount": 0,
+                                                "ChestCount": 1, "AvailableChestCount": 1})
+            return objects[code]
+
+        handlers = {}
+
+        def add(kind):
+            return lambda _self, _name, fn: handlers.__setitem__(kind, fn)
+
+        lua.globals().Tracker = lua.table_from({"FindObjectForCode": find})
+        lua.globals().Archipelago = lua.table_from({"AddClearHandler": add("clear"), "AddItemHandler": add("item"),
+                                                     "AddLocationHandler": add("location")})
+        lua.execute(files["scripts/logic.lua"].decode())
+        lua.execute(files["scripts/autotracking.lua"].decode())
+        settings = ap_logic.resolve_settings({"small_keys": "any_dungeon", "shuffle_shops": "4",
+                                              "bridge": "medallions", "bridge_count": 4,
+                                              "shuffle_dungeon_entrances": True}, 7)
+        slot = lua.table_from({"settings": lua.table_from(settings),
+                               "entrances": lua.table_from({"Deku Tree": "Jabu Jabus Belly",
+                                                            "Jabu Jabus Belly": "Deku Tree"})})
+        handlers["clear"](slot)
+        stage = lambda name: objects[pt.SETTING_PREFIX + name].CurrentStage
+        values = {s[1]: list(s[3].values()) for s in lua.globals().SETTING_ITEMS.values() if s[3]}
+        self.assertEqual(values["small_keys"][stage("small_keys")], "any_dungeon")
+        self.assertEqual(values["shuffle_shops"][stage("shuffle_shops")], "4")
+        self.assertEqual(objects[pt.SETTING_PREFIX + "bridge_count"].AcquiredCount, 4)
+        self.assertTrue(objects[pt.SETTING_PREFIX + "shuffle_dungeon_entrances"].Active)
+        deku = pt.SETTING_PREFIX + pt.entrance_setting("Deku Tree")
+        self.assertEqual(values[pt.entrance_setting("Deku Tree")][objects[deku].CurrentStage], "Jabu Jabus Belly")
+        received = ["Hookshot", "Longshot", "Longshot", "Big Bomb Bag", "Bomb Bag", "Piece of Heart",
+                    "Piece of Heart", "Small Key (Forest Temple)", "Fire Arrows", "Green Rupee"]
+        for i, name in enumerate(received):
+            handlers["item"](i, table.item_ids[name], name, 1)
+        handlers["item"](0, table.item_ids["Fire Arrows"], "Fire Arrows", 1)  # sent again: ignored
+        self.assertEqual(objects["Progressive_Hookshot"].CurrentStage, 2)  # capped at the Longshot
+        self.assertEqual(objects["Bomb_Bag"].CurrentStage, 2)  # highest level
+        self.assertEqual(objects["Heart_Piece"].AcquiredCount, 2)
+        self.assertEqual(objects["Small_Key_Forest_Temple"].AcquiredCount, 1)
+        self.assertTrue(objects["Fire_Arrows"].Active)
+        name = "Deku Tree Slingshot Chest"
+        handlers["location"](table.location_ids[name], name)
+        pin = next(loc["name"] for loc in json.loads(files["locations/locations.json"])
+                   for s in loc["sections"] if s["name"] == name)
+        self.assertEqual(objects[f"@{pin}/{name}"].AvailableChestCount, 0)
+        handlers["clear"](slot)  # a new connection: everything again from the server
+        self.assertEqual(objects[f"@{pin}/{name}"].AvailableChestCount, 1)
+        self.assertEqual(objects["Progressive_Hookshot"].CurrentStage, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,8 @@ The pack is generated from the randomizer's own data and logic, so it follows th
 - a schematic map of Hyrule is drawn by the generator (a box and a pin per region, dungeons split into several
   regions in one box, lines for the exits); region positions are in [`ootrr_tracker/tracker_map.json`](ootrr_tracker/tracker_map.json);
 - icons are drawn too (5x7 pixel font). **No game file is used.**
+- **Archipelago autotracking**: connected to the room, the tracker sets the seed's settings, marks the items you
+  receive and clears the checks you make (below).
 
 One pack works for every seed and every settings: the settings are items of the tracker.
 
@@ -47,7 +49,13 @@ python -m ootrr_tracker                     # output/OoTRR-tracker/ and output/O
 python -m ootrr_tracker --install           # also copies the zip into Documents/PopTracker/packs
 python -m ootrr_tracker --ootrr ../OOTRR    # read another OOTRR checkout
 python -m ootrr_tracker --out DIR           # other output folder
+python -m ootrr_tracker --autotrack-pack "%USERPROFILE%/Documents/PopTracker/packs/OoTRR-tracker"
 ```
+
+`--autotrack-pack FOLDER` only adds (or refreshes) the Archipelago autotracking of a pack that is already unzipped,
+such as a hand-made one: it writes `scripts/autotracking.lua` (sections found by their `$ootrr_loc|N` rule, the
+index of each location read from the LOCS comments of its `scripts/logic.lua`), adds its line to `scripts/init.lua`
+and the `ap` flag to `manifest.json`. Nothing else is changed. Run it again after porting the pack's logic.
 
 `--install` copies `OoTRR-tracker.zip` into `Documents/PopTracker/packs` (restart PopTracker or use Reload).
 Regenerate the pack only when the randomizer's data changes (a new OOTRR version).
@@ -66,6 +74,26 @@ Regenerate the pack only when the randomizer's data changes (a new OOTRR version
 
 The settings are saved with PopTracker's state, like the items.
 
+### Archipelago autotracking
+
+Click the grey **AP** at the top of PopTracker and give the room's address (`archipelago.gg:38281`), your slot name
+and the password. Once connected:
+
+- the **settings** are those of the seed (the APWorld's slot data), dungeon entrances included; pre-completed
+  dungeons are off (not supported in a multiworld);
+- every **item** you receive is marked, from your world or another one (counted as the randomizer does: the best
+  level of a bomb bag, one more Hookshot step, one more key...);
+- every **check** you make is cleared on the map, whatever its item.
+
+Everything is set again at each connection, from the server. Not sent by Archipelago, so still to click by hand:
+the boss rewards when they are not shuffled (`shuffle_rewards`), and the items of start locations (Link's Pocket,
+Song from Impa with Skip Child Zelda...).
+
+`scripts/autotracking.lua` holds the tables: Archipelago id -> tracker item (`World.collect`: a level keeps the
+highest, another item adds one), Archipelago id -> map section (the location's name is the section's). Ids come
+from OOTRR's `ootrr/data/archipelago.json`. The manifest's `game_name` is the Archipelago game, `Ocarina of Time
+Remake`, which PopTracker uses to connect.
+
 Known difference with the generator: the child is assumed to use every marked item. The generator keeps items
 found as adult away from the child until he can travel back in time, which only matters with `free_time_travel`
 off.
@@ -80,13 +108,16 @@ python -m unittest discover -s tests
   check on has a section;
 - with `lupa` installed: on random settings, the Lua logic shows the same checks as `World` and finds the same ones
   reachable (events included) as the generator's `search.State`,
-  for every mode of the key settings, with pre-completed dungeons and drawn dungeon entrances.
+  for every mode of the key settings, with pre-completed dungeons and drawn dungeon entrances;
+- autotracking: every Archipelago location has a section and every item of the logic a tracker item; with `lupa`,
+  the handlers run on a fake PopTracker (settings from slot data, items received twice, checks, a new connection).
 
 ## Layout
 
 | Path | Role |
 |---|---|
 | `ootrr_tracker/poptracker.py` | Pack generator: items, settings, Lua logic, map, layouts |
+| `ootrr_tracker/autotracking.py` | Archipelago autotracking (`scripts/autotracking.lua`), `--autotrack-pack` |
 | `ootrr_tracker/tracker_map.json` | Map layout: grid cell size, groups of regions, a position per box |
 | `ootrr_tracker/__init__.py` | Finds the OOTRR checkout and puts it on `sys.path` |
 | `tests/test_poptracker.py` | Tests |
