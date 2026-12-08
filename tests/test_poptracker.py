@@ -195,16 +195,24 @@ class AutotrackingTest(unittest.TestCase):
             return lambda _self, _name, fn: handlers.__setitem__(kind, fn)
 
         lua.globals().Tracker = lua.table_from({"FindObjectForCode": find})
-        lua.globals().Archipelago = lua.table_from({"AddClearHandler": add("clear"), "AddItemHandler": add("item"),
-                                                     "AddLocationHandler": add("location")})
+        asked = []
+        lua.globals().Archipelago = lua.table_from({
+            "AddClearHandler": add("clear"), "AddItemHandler": add("item"), "AddLocationHandler": add("location"),
+            "AddRetrievedHandler": add("retrieved"), "AddSetReplyHandler": add("setreply"),
+            "SetNotify": lambda _self, keys: asked.append(("notify", list(keys.values()))),
+            "Get": lambda _self, keys: asked.append(("get", list(keys.values()))),
+            "TeamNumber": 0, "PlayerNumber": 3})
         lua.execute(files["scripts/logic.lua"].decode())
         lua.execute(files["scripts/autotracking.lua"].decode())
         settings = ap_logic.resolve_settings({"small_keys": "any_dungeon", "shuffle_shops": "4",
                                               "bridge": "medallions", "bridge_count": 4,
                                               "shuffle_dungeon_entrances": True}, 7)
+        fixed = {"Queen Gohma": "Item_Medal_Water", "Morpha": "Item_Stone_Forest", "Links Pocket": "Item_Medal_Light",
+                 "Kak Some Song": "Item_Melody_StormSong"}
         slot = lua.table_from({"settings": lua.table_from(settings),
                                "entrances": lua.table_from({"Deku Tree": "Jabu Jabus Belly",
-                                                            "Jabu Jabus Belly": "Deku Tree"})})
+                                                            "Jabu Jabus Belly": "Deku Tree"}),
+                               "apootrr": lua.table_from({"fixed": lua.table_from(fixed)})})
         handlers["clear"](slot)
         stage = lambda name: objects[pt.SETTING_PREFIX + name].CurrentStage
         values = {s[1]: list(s[3].values()) for s in lua.globals().SETTING_ITEMS.values() if s[3]}
@@ -229,9 +237,30 @@ class AutotrackingTest(unittest.TestCase):
         pin = next(loc["name"] for loc in json.loads(files["locations/locations.json"])
                    for s in loc["sections"] if s["name"] == name)
         self.assertEqual(objects[f"@{pin}/{name}"].AvailableChestCount, 0)
+        # boss rewards: Link's Pocket at the start (shuffle_rewards is vanilla, skip_cutscenes none: not here)
+        self.assertFalse(objects["Light_Medallion"].Active)
+        self.assertEqual(asked, [("notify", ["ootrr_rewards_0_3"]), ("get", ["ootrr_rewards_0_3"])])
+        locs = json.loads(files["locations/locations.json"])
+        section = {s["name"]: f"@{loc['name']}/{s['name']}" for loc in locs for s in loc["sections"]}
+        heart = "Deku Tree Queen Gohma Heart"  # the boss is beaten: its reward
+        handlers["location"](table.location_ids[heart], heart)
+        self.assertTrue(objects["Water_Medallion"].Active)
+        self.assertEqual(objects[section["Queen Gohma"]].AvailableChestCount, 0)
+        self.assertFalse(objects["Kokiri_Emerald"].Active)
+        handlers["retrieved"]("ootrr_rewards_0_3", lua.table_from({"Item_Stone_Forest": True}))  # the game's flags
+        self.assertTrue(objects["Kokiri_Emerald"].Active)
+        self.assertEqual(objects[section["Morpha"]].AvailableChestCount, 0)
+        handlers["setreply"]("ootrr_rewards_9_9", lua.table_from({"Item_Medal_Spirit": True}), None)  # not ours
+        self.assertFalse(objects["Spirit_Medallion"].Active)
         handlers["clear"](slot)  # a new connection: everything again from the server
         self.assertEqual(objects[f"@{pin}/{name}"].AvailableChestCount, 1)
         self.assertEqual(objects["Progressive_Hookshot"].CurrentStage, 0)
+        self.assertFalse(objects["Water_Medallion"].Active)
+        settings["shuffle_rewards"] = "shuffled"  # Link's Pocket: a start location
+        handlers["clear"](lua.table_from({"settings": lua.table_from(settings),
+                                          "apootrr": lua.table_from({"fixed": lua.table_from(fixed)})}))
+        self.assertTrue(objects["Light_Medallion"].Active)
+        self.assertEqual(objects[section["Links Pocket"]].AvailableChestCount, 0)
 
 
 if __name__ == "__main__":
