@@ -81,8 +81,9 @@ and the password. Once connected:
 
 - the **settings** are those of the seed (the APWorld's slot data), dungeon entrances included; pre-completed
   dungeons are off (not supported in a multiworld);
-- every **item** you receive is marked, from your world or another one (counted as the randomizer does: the best
-  level of a bomb bag, one more Hookshot step, one more key...);
+- every **item** you receive is marked, from your world or another one (counted as the randomizer does: one more
+  step for each copy of a progressive item - Hookshot, bomb bag, bow, Strength, scale, magic, ocarina, since OOTRR
+  0.40.0 gives each chain a single Archipelago name -, one more key...);
 - every **check** you make is cleared on the map, whatever its item;
 - the **boss rewards** (stones and medallions) are marked too, with their boss cleared on the map. They are no
   Archipelago locations (OoTRR's pre-fill puts them on the bosses; the slot data says which boss holds which), so
@@ -97,7 +98,7 @@ and the password. Once connected:
 Everything is set again at each connection, from the server.
 
 `scripts/autotracking.lua` holds the tables: Archipelago id -> tracker item (`World.collect`: a level keeps the
-highest, another item adds one), Archipelago id -> map section (the location's name is the section's), the boss
+highest, another item adds one; an item of a progressive chain always adds one), Archipelago id -> map section (the location's name is the section's), the boss
 rewards (reward -> tracker item, boss Heart Container -> boss, boss -> section). Ids come
 from OOTRR's `ootrr/data/archipelago.json`. The manifest's `game_name` is the Archipelago game, `Ocarina of Time
 Remake`, which PopTracker uses to connect.

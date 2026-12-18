@@ -208,6 +208,7 @@ class AutotrackingTest(unittest.TestCase):
                                               "open_door_of_time": False, "skip_child_zelda": False,
                                               "bridge": "medallions", "bridge_count": 4,
                                               "shuffle_dungeon_entrances": True}, 7)
+        settings["skip_cutscenes"] = "none"  # Archipelago forces "safe" (below); "none" is the vanilla start
         fixed = {"Queen Gohma": "Item_Medal_Water", "Morpha": "Item_Stone_Forest", "Links Pocket": "Item_Medal_Light",
                  "Kak Some Song": "Item_Melody_StormSong", "Song from Impa": "Item_Melody_FireBolero",
                  "HC Zeldas Letter": "Item_ZeldaLetter"}
@@ -224,8 +225,9 @@ class AutotrackingTest(unittest.TestCase):
         self.assertTrue(objects[pt.SETTING_PREFIX + "shuffle_dungeon_entrances"].Active)
         deku = pt.SETTING_PREFIX + pt.entrance_setting("Deku Tree")
         self.assertEqual(values[pt.entrance_setting("Deku Tree")][objects[deku].CurrentStage], "Jabu Jabus Belly")
-        received = ["Hookshot", "Longshot", "Longshot", "Big Bomb Bag", "Bomb Bag", "Piece of Heart",
-                    "Piece of Heart", "Small Key (Forest Temple)", "Fire Arrows", "Green Rupee"]
+        received = ["Progressive Hookshot", "Progressive Hookshot", "Progressive Hookshot", "Progressive Bomb Bag",
+                    "Progressive Bomb Bag", "Piece of Heart", "Piece of Heart", "Small Key (Forest Temple)",
+                    "Fire Arrows", "Green Rupee"]
         for i, name in enumerate(received):
             handlers["item"](i, table.item_ids[name], name, 1)
         handlers["item"](0, table.item_ids["Fire Arrows"], "Fire Arrows", 1)  # sent again: ignored
@@ -273,6 +275,12 @@ class AutotrackingTest(unittest.TestCase):
         self.assertFalse(objects["Zeldas_Lullaby"].Active)
         self.assertTrue(objects["Zeldas_Letter"].Active)
         self.assertEqual(objects[section["Song from Impa"]].AvailableChestCount, 0)
+        # skip_cutscenes "safe", as the Archipelago world always plays: Link's Pocket is a start location again
+        settings["shuffle_rewards"] = "vanilla"
+        settings["skip_cutscenes"] = "safe"
+        handlers["clear"](lua.table_from({"settings": lua.table_from(settings),
+                                          "apootrr": lua.table_from({"fixed": lua.table_from(fixed)})}))
+        self.assertTrue(objects["Light_Medallion"].Active)
 
 
 if __name__ == "__main__":

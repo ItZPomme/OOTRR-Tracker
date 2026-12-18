@@ -64,6 +64,8 @@ def item_table(gw, kinds: dict[str, str]) -> dict[int, tuple[str, int | None]]:
             if info is None or info.logic is None:
                 continue
             code, level = info.logic, info.level
+            if level is not None and any(actor in chain and len(chain) > 1 for chain in world.progressive):
+                level = None  # one Archipelago name per chain (OOTRR 0.40.0): each copy received is the next step
         if code in kinds:
             out[ap_id] = (code, level)
     return out
