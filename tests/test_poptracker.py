@@ -136,7 +136,13 @@ class LuaLogicTest(unittest.TestCase):
             junk = {l.name for l in world.precompleted_locations()}  # hidden: nothing to check there
             expected = {l.name for l in world.locations.values()
                         if l.shuffle and l.region != World.ROOT and l.name not in junk}
-            self.assertEqual(shown, expected, raw)
+            # songs, boss rewards and key chests are always shown, whatever the settings: compared apart
+            always = {l.name for l in gw.locations
+                      if l.key or l.body.get("kind") in ("song", "reward") or l.body.get("dungeon_item")}
+            self.assertEqual(shown - always, expected - always, raw)
+            chests = {l.name for l in gw.locations if l.key
+                      and not raw.get("precompleted_" + (l.dungeon or "").replace(" ", "_"))} - junk
+            self.assertLessEqual(chests, shown, raw)
             index = {loc.name: i for i, loc in enumerate(gw.locations, 1)}
             for _ in range(10):
                 density = rng.random() ** 0.5  # dense inventories reach the dungeons

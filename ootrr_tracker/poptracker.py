@@ -382,11 +382,11 @@ class GenericWorld:
 
     def _shuffle_expr(self, loc: GLoc) -> str:
         b = loc.body
-        if loc.key:
-            return l_not(self.vanilla_expr(*loc.key))
+        if loc.key:  # key chests: always shown, whatever the key settings
+            return "true"
         e = "true" if b.get("shuffle", bool(b.get("hashes"))) else "false"
-        if b.get("dungeon_item"):
-            e = l_and([f'({S("maps_compasses")} ~= "vanilla")', e])
+        if b.get("dungeon_item"):  # map and compass chests: always shown, whatever maps_compasses is
+            e = "true"
         pickup = b.get("pickup")
         if pickup == "key":
             e = l_and([f'SHUFFLED_KEYS[{S("small_keys")}]', f'({S("key_locations")} == "ground")'])
@@ -405,8 +405,8 @@ class GenericWorld:
             e = f"(shops() >= {int(b['shop'])})"
         if b.get("ocarina"):
             e = S("shuffle_ocarinas")
-        if b.get("kind") == "song":
-            e = f'({S("shuffle_songs")} == "random")'
+        if b.get("kind") in ("song", "reward"):  # songs and boss rewards: always shown, whatever the settings
+            e = "true"
         if b.get("gift"):
             e = S("shuffle_gifts")
         if loc.name == GERUDO_CARD_LOCATION:
