@@ -67,6 +67,11 @@ DERIVED = ("spawn_point", precompleted_mod.SETTING, precompleted_mod.MASK)
 PRECOMPLETED_PREFIX = "precompleted_"
 ENTRANCE_PREFIX = "entrance_"
 HIDDEN_VALUES = {"starting_age": ("random",)}  # the player picks the age the seed gave
+# settings with one value in the tracker (the Archipelago ones): not in the Settings tab, their value is the default
+FIXED_SETTINGS = {"maps_compasses": "vanilla",  # map / compass chests are always shown
+                  "shuffle_hearts": "all", "shuffle_gifts": True, "skip_cutscenes": "safe",
+                  "small_keys": "random", "boss_keys": "random",  # key chests are always shown
+                  "key_locations": "ground", "skip_trials": False}
 COUNT_MAX = max(COUNT_LIMITS.values())  # bridge_count, ganon_boss_key_count
 # logic items that only count with a setting (World: hearts with a "hearts" condition, trade items with the trade
 # quest)
@@ -409,6 +414,8 @@ class GenericWorld:
             e = "true"
         if b.get("gift"):
             e = S("shuffle_gifts")
+        if b.get("trade"):  # Biggoron: only a check with the adult trade quest
+            e = l_and([e, S("adult_trade_sequence")])
         if loc.name == GERUDO_CARD_LOCATION:
             e = l_and([e, f'({S("gerudo_card")} ~= "vanilla")'])
         if b.get("setting"):
@@ -639,6 +646,7 @@ def build_logic_lua(gw: GenericWorld, kinds: dict[str, str], settings: list[tupl
     out.append("GATE = {" + ", ".join(f"[{lua_str(c)}] = {lua_str(g)}" for c, g in gw.gates.items()) + "}")
     out.append(f"ADULT_SPAWN = {adult_default()}")
     defaults = {n: d for n, (d, _, _) in SETTINGS.items()}
+    defaults.update(FIXED_SETTINGS)
     defaults.update({precompleted_setting(d): False for d in gw.precompleted})
     defaults.update({entrance_setting(e): e for e in gw.entrances})
     out.append("SETTING_DEFAULTS = {" + ", ".join(f"[{lua_str(n)}] = {lua_value(d)}" for n, d in defaults.items()) + "}")
@@ -970,7 +978,7 @@ def setting_items(used: set[str], images: dict[str, bytes]) -> tuple[list, list[
     """Tracker items of the settings in `used` (SETTINGS order): (items, [(name, kind, values)], defaults)."""
     items, table, defaults = [], [], {}
     for name, (default, allowed, desc) in SETTINGS.items():
-        if name not in used or name in DERIVED or name in GAME_LOCKED:  # locked: default value only
+        if name not in used or name in DERIVED or name in GAME_LOCKED or name in FIXED_SETTINGS:  # default only
             continue
         code = SETTING_PREFIX + name
         short = SETTING_SHORT.get(name, name[:5].upper())

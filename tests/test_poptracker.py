@@ -118,9 +118,8 @@ class LuaLogicTest(unittest.TestCase):
         table = [(s[1], s[2], list(s[3].values()) if s[3] else None) for s in lua.globals().SETTING_ITEMS.values()]
         values = {name: vals for name, kind, vals in table if kind == "enum"}
         # every small key mode with every Ganon's Castle boss key mode, and every boss key mode
-        small, boss, ganon = (values[n] for n in ("small_keys", "boss_keys", "ganon_boss_key"))
-        modes = [{"small_keys": s, "ganon_boss_key": g, "boss_keys": boss[(i + j) % len(boss)]}
-                 for i, s in enumerate(small) for j, g in enumerate(ganon)]
+        # (the key settings are fixed in the tracker, see FIXED_SETTINGS: only Ganon's Castle boss key varies)
+        modes = [dict(pt.FIXED_SETTINGS, ganon_boss_key=g) for g in values["ganon_boss_key"]] * 4
         for forced in modes:
             raw, settings = random_settings(rng, table, forced)
             cfg.clear()
@@ -139,6 +138,9 @@ class LuaLogicTest(unittest.TestCase):
             # songs, boss rewards and key chests are always shown, whatever the settings: compared apart
             always = {l.name for l in gw.locations
                       if l.key or l.body.get("kind") in ("song", "reward") or l.body.get("dungeon_item")}
+            # Biggoron is only a check with the adult trade quest
+            self.assertEqual("DMT Biggoron" in shown, bool(settings["adult_trade_sequence"]), raw)
+            always.add("DMT Biggoron")
             self.assertEqual(shown - always, expected - always, raw)
             chests = {l.name for l in gw.locations if l.key
                       and not raw.get("precompleted_" + (l.dungeon or "").replace(" ", "_"))} - junk
@@ -210,7 +212,7 @@ class AutotrackingTest(unittest.TestCase):
             "TeamNumber": 0, "PlayerNumber": 3})
         lua.execute(files["scripts/logic.lua"].decode())
         lua.execute(files["scripts/autotracking.lua"].decode())
-        settings = ap_logic.resolve_settings({"small_keys": "any_dungeon", "shuffle_shops": "4",
+        settings = ap_logic.resolve_settings({"ganon_boss_key": "stones", "ganon_boss_key_count": 2, "shuffle_shops": "4",
                                               "open_door_of_time": False, "skip_child_zelda": False,
                                               "bridge": "medallions", "bridge_count": 4,
                                               "shuffle_dungeon_entrances": True}, 7)
@@ -225,7 +227,8 @@ class AutotrackingTest(unittest.TestCase):
         handlers["clear"](slot)
         stage = lambda name: objects[pt.SETTING_PREFIX + name].CurrentStage
         values = {s[1]: list(s[3].values()) for s in lua.globals().SETTING_ITEMS.values() if s[3]}
-        self.assertEqual(values["small_keys"][stage("small_keys")], "any_dungeon")
+        self.assertEqual(values["ganon_boss_key"][stage("ganon_boss_key")], "stones")
+        self.assertNotIn("small_keys", values)  # fixed in the tracker (FIXED_SETTINGS)
         self.assertEqual(values["shuffle_shops"][stage("shuffle_shops")], "4")
         self.assertEqual(objects[pt.SETTING_PREFIX + "bridge_count"].AcquiredCount, 4)
         self.assertTrue(objects[pt.SETTING_PREFIX + "shuffle_dungeon_entrances"].Active)
