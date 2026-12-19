@@ -186,6 +186,11 @@ local function ap_settings(slot)
   for _, code in pairs(PRE) do vals[code] = false end  -- no pre-completed dungeon in a multiworld
   local entrances = type(slot.entrances) == "table" and slot.entrances or {}
   for name, e in pairs(ENTRANCES) do vals[e.code] = entrances[name] or name end
+  local tricks = "," .. tostring(vals.tricks or "") .. ","  -- "a,b": the trick toggles
+  for _, s in ipairs(SETTING_ITEMS) do
+    local trick = s[1]:match("^trick_(.+)$")
+    if trick then vals[s[1]] = tricks:find("," .. trick .. ",", 1, true) ~= nil end
+  end
   for _, s in ipairs(SETTING_ITEMS) do
     local v = vals[s[1]]
     local o = Tracker:FindObjectForCode("setting_" .. s[1])

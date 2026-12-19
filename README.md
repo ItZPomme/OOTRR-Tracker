@@ -68,6 +68,8 @@ Regenerate the pack only when the randomizer's data changes (a new OOTRR version
    Skulltulas, shops, scrubs, gifts…). Start locations are hidden.
    - **Pre-completed dungeons**: switch on the dungeons the seed pre-completed (the spoiler or the game tells which):
      their boss reward location and their checks are hidden, their keys and boss-clear events are given.
+   - **Tricks**: switch on the tricks the seed allows in its logic (setting `tricks`; Archipelago autotracking sets
+     them).
    - **Dungeon entrances** (with `shuffle_dungeon_entrances` on): click an entrance until it shows the dungeon you
      found behind it. An entrance left on its own dungeon is assumed unshuffled.
 3. Click your items as you find them. Pins turn green when a check is in logic.

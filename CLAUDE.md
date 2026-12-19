@@ -41,8 +41,8 @@ To port it to a new OOTRR version:
 
 1. Back it up (`output/custom-pack-backup-<date>`, gitignored).
 2. Generate the pack at the OOTRR commit of the last port and at the new one (`git worktree add` + `--ootrr`); the
-   old one must give a byte-identical `logic.lua` (checks the reference commit). Last port: OOTRR 0.40.2
-   (the 0.32.2.2 one was commit 37c56ec).
+   old one must give a byte-identical `logic.lua` (checks the reference commit). Last port: OOTRR 0.41.0
+   (commit 3de1d37; the 0.40.2 one was 734b018). Settings added by a version bring new images: copy the missing ones.
 3. Replace `scripts/logic.lua` (and items / settings if they changed) and bump the manifest version; keep maps,
    icons, tabs, `init.lua`.
 4. Re-point each pin's `$ootrr_loc|N` / `$ootrr_vis|N` / `$ootrr_region_vis|N|N` / `$ootrr_list_vis|...` index. Pair

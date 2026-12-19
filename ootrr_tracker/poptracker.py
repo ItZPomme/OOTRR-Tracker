@@ -66,6 +66,7 @@ DERIVED = ("spawn_point", precompleted_mod.SETTING, precompleted_mod.MASK)
 # tracker-only settings: a toggle per pre-completed dungeon, the dungeon behind each entrance (shuffle_dungeon_entrances)
 PRECOMPLETED_PREFIX = "precompleted_"
 ENTRANCE_PREFIX = "entrance_"
+TRICK_PREFIX = "trick_"  # a toggle per trick of data/tricks.json (setting `tricks`, a list of names)
 HIDDEN_VALUES = {"starting_age": ("random",)}  # the player picks the age the seed gave
 # settings with one value in the tracker (the Archipelago ones): not in the Settings tab, their value is the default
 FIXED_SETTINGS = {"maps_compasses": "vanilla",  # map / compass chests are always shown
@@ -223,6 +224,11 @@ class LuaRules:
             parts.append(self._thing(item))
             parts += [self._name(n) for n in info.get("needs", [])]
             return l_and(parts)
+        if fname == "trick":
+            name = self._arg(args[0])
+            if name not in settings_mod.tricks():
+                raise ValueError(f"unknown trick {name}")
+            return S(TRICK_PREFIX + name)
         if fname == "can_play":
             return l_and([self._thing("Ocarina"), self._thing(self._arg(args[0]))])
         if fname == "setting_is":
@@ -649,6 +655,7 @@ def build_logic_lua(gw: GenericWorld, kinds: dict[str, str], settings: list[tupl
     defaults.update(FIXED_SETTINGS)
     defaults.update({precompleted_setting(d): False for d in gw.precompleted})
     defaults.update({entrance_setting(e): e for e in gw.entrances})
+    defaults.update({TRICK_PREFIX + t: False for t in settings_mod.tricks()})
     out.append("SETTING_DEFAULTS = {" + ", ".join(f"[{lua_str(n)}] = {lua_value(d)}" for n, d in defaults.items()) + "}")
     out.append("PRE = {" + ", ".join(f"[{lua_str(d)}] = {lua_str(precompleted_setting(d))}" for d in gw.precompleted)
                + "}")
@@ -951,8 +958,16 @@ def dungeon_abbr(name: str) -> str:
 
 def tracker_setting_items(gw: GenericWorld, images: dict[str, bytes]) -> tuple[list, list[tuple]]:
     """Settings of the tracker itself: a toggle per pre-completed dungeon (the seed draws them from
-    precompleted_dungeons) and, for shuffle_dungeon_entrances, the dungeon found behind each entrance."""
+    precompleted_dungeons), a toggle per trick and, for shuffle_dungeon_entrances, the dungeon found behind each
+    entrance."""
     items, table = [], []
+    for t, body in settings_mod.tricks().items():
+        name = TRICK_PREFIX + t
+        img = f"images/settings/{name}.png"
+        images[img] = icon([w[:5] for w in t.split("_")[-2:]], "setting")
+        items.append({"name": f"Trick: {body['title']} (on / off)", "type": "toggle", "img": img,
+                      "codes": SETTING_PREFIX + name})
+        table.append((name, "bool", None))
     for d in gw.precompleted:
         name = precompleted_setting(d)
         img = f"images/settings/{name}.png"
@@ -1037,9 +1052,11 @@ def build_layouts(kinds: dict[str, str], settings: list[tuple]) -> dict:
     names = [s[0] for s in settings]
     pre = [n for n in names if n.startswith(PRECOMPLETED_PREFIX)]
     ent = [n for n in names if n.startswith(ENTRANCE_PREFIX)]
-    plain = [n for n in names if n not in pre and n not in ent]
+    tricks = [n for n in names if n.startswith(TRICK_PREFIX)]
+    plain = [n for n in names if n not in pre and n not in ent and n not in tricks]
     settings_panel = {"type": "array", "orientation": "vertical", "margin": "4,4", "content": [
         group("Settings (click to change)", item_rows([SETTING_PREFIX + n for n in plain], 6)),
+        group("Tricks allowed in the logic", item_rows([SETTING_PREFIX + n for n in tricks], 6)),
         group("Pre-completed dungeons", item_rows([SETTING_PREFIX + n for n in pre], 6)),
         group("Dungeon entrances (dungeon behind each)", item_rows([SETTING_PREFIX + n for n in ent], 6))]}
     left = {"type": "tabbed", "dock": "left", "tabs": [{"title": "Items", "content": items_panel},

@@ -67,6 +67,7 @@ def random_settings(rng, table, forced):
                 lo, hi = settings_mod.INT_RANGES.get(name, (0, settings_mod.COUNT_LIMITS.get(cfg.get(condition), 20)))
                 cfg[name] = rng.randint(lo, hi)
         real = {k: v for k, v in cfg.items() if k in settings_mod.SETTINGS}  # without the tracker's own settings
+        real["tricks"] = [t for t in settings_mod.tricks() if cfg.get(pt.TRICK_PREFIX + t)]
         try:
             settings = settings_mod.build(resolve(settings_mod.build(real), 0))
         except settings_mod.SettingsError:
@@ -215,7 +216,7 @@ class AutotrackingTest(unittest.TestCase):
         settings = ap_logic.resolve_settings({"ganon_boss_key": "stones", "ganon_boss_key_count": 2, "shuffle_shops": "4",
                                               "open_door_of_time": False, "skip_child_zelda": False,
                                               "bridge": "medallions", "bridge_count": 4,
-                                              "shuffle_dungeon_entrances": True}, 7)
+                                              "shuffle_dungeon_entrances": True, "tricks": "botw_lensless"}, 7)
         settings["skip_cutscenes"] = "none"  # Archipelago forces "safe" (below); "none" is the vanilla start
         fixed = {"Queen Gohma": "Item_Medal_Water", "Morpha": "Item_Stone_Forest", "Links Pocket": "Item_Medal_Light",
                  "Kak Some Song": "Item_Melody_StormSong", "Song from Impa": "Item_Melody_FireBolero",
@@ -232,6 +233,8 @@ class AutotrackingTest(unittest.TestCase):
         self.assertEqual(values["shuffle_shops"][stage("shuffle_shops")], "4")
         self.assertEqual(objects[pt.SETTING_PREFIX + "bridge_count"].AcquiredCount, 4)
         self.assertTrue(objects[pt.SETTING_PREFIX + "shuffle_dungeon_entrances"].Active)
+        self.assertTrue(objects[pt.SETTING_PREFIX + pt.TRICK_PREFIX + "botw_lensless"].Active)
+        self.assertFalse(objects[pt.SETTING_PREFIX + pt.TRICK_PREFIX + "lensless_wasteland"].Active)
         deku = pt.SETTING_PREFIX + pt.entrance_setting("Deku Tree")
         self.assertEqual(values[pt.entrance_setting("Deku Tree")][objects[deku].CurrentStage], "Jabu Jabus Belly")
         received = ["Progressive Hookshot", "Progressive Hookshot", "Progressive Hookshot", "Progressive Bomb Bag",

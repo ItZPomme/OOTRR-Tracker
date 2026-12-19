@@ -3,6 +3,7 @@
   "cell": [170, 120],
   "skip": ["Root", "Warp Songs"],
   "groups": {
+    "Shadow Temple": ["Shadow Temple", "Shadow Temple Main"],
     "Deku Tree": ["Deku Tree Lobby", "Deku Tree Upper", "Deku Tree Basement"],
     "Gerudo Proving Grounds": ["Gerudo Proving Grounds", "GPG Lava Room Front", "GPG Lava Room Back",
       "GPG Water Room", "GPG Underwater", "GPG Right Maze", "GPG Boulder Room", "GPG Heavy Block Room",
