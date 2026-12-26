@@ -7,7 +7,7 @@ import unittest
 from collections import Counter
 
 from ootrr_tracker import poptracker as pt  # first: puts the OOTRR checkout on sys.path
-from ootrr import entrances as entrances_mod, precompleted as precompleted_mod, settings as settings_mod
+from ootrr import bosses as bosses_mod, entrances as entrances_mod, precompleted as precompleted_mod, settings as settings_mod
 from ootrr.search import State
 from ootrr.starting import resolve
 from ootrr.world import World
@@ -131,6 +131,11 @@ class LuaLogicTest(unittest.TestCase):
             world.set_entrances(mapping)
             for e in gw.entrances:
                 cfg[pt.entrance_setting(e)] = mapping.get(e, e)
+            kept = [d for d in gw.precompleted if raw.get(pt.precompleted_setting(d))]
+            mapping = bosses_mod.draw(rng, kept) if settings["shuffle_bosses"] else {}
+            world.set_bosses(mapping)
+            for d in gw.bosses:
+                cfg[pt.boss_setting(d)] = mapping.get(d, d)
             shown = {gw.locations[i - 1].name for i in range(1, len(gw.locations) + 1)
                      if lua.globals().ootrr_vis(str(i))}
             junk = {l.name for l in world.precompleted_locations()}  # hidden: nothing to check there
@@ -162,6 +167,40 @@ class LuaLogicTest(unittest.TestCase):
                                      lua.globals().ootrr_loc(str(index[name])), (raw, name, inv))
                 for ev in world.events:  # vanilla keys, trials, Triforce...
                     self.assertEqual(st.items[ev.name] > 0, lua.globals().ev(ev.name), (raw, ev.name, inv))
+
+
+@unittest.skipIf(LuaRuntime is None, "lupa not installed")
+class PlantedBeansTest(unittest.TestCase):
+    """With planted_beans, adult Link reaches the leaf platform checks without buying any magic bean."""
+
+    def test_bean_checks(self):
+        gw, files = pack()
+        # no bomb bag: the bean seller of Zora's River (event Magic_Bean) is out of reach
+        inv = {c: n for c, n in pt.item_maxima(gw).items() if c != "Bomb_Bag"}
+        planted = [False]
+
+        def find(_self, code):
+            if code.startswith(pt.SETTING_PREFIX):
+                if code != pt.SETTING_PREFIX + "planted_beans":
+                    return None  # default
+                return lua.table_from({"Active": planted[0]})
+            n = inv.get(code, 0)
+            return lua.table_from({"Active": n > 0, "CurrentStage": n, "AcquiredCount": n})
+
+        beans = {loc.name: i for i, loc in enumerate(gw.locations, 1)
+                 if "_Bean_Planted" in str(loc.body.get("rule"))}
+        self.assertIn("LW Bean Chest", beans)
+        self.assertIn("Graveyard Freestanding PoH", beans)
+        # other ways than the leaf (scarecrow, the Water Temple completed)
+        other_way = {"LH Adult Fishing", "LH Freestanding PoH"}
+        for on in (False, True):
+            planted[0] = on
+            lua = LuaRuntime()
+            lua.globals().Tracker = lua.table_from({"FindObjectForCode": find})
+            lua.execute(files["scripts/logic.lua"].decode())
+            for name, i in beans.items():
+                if on or name not in other_way:
+                    self.assertEqual(lua.globals().ootrr_loc(str(i)), on, (name, on))
 
 
 class AutotrackingTest(unittest.TestCase):
@@ -224,6 +263,8 @@ class AutotrackingTest(unittest.TestCase):
         slot = lua.table_from({"settings": lua.table_from(settings),
                                "entrances": lua.table_from({"Deku Tree": "Jabu Jabus Belly",
                                                             "Jabu Jabus Belly": "Deku Tree"}),
+                               "bosses": lua.table_from({"Deku Tree": "Water Temple",
+                                                         "Water Temple": "Deku Tree"}),
                                "apootrr": lua.table_from({"fixed": lua.table_from(fixed)})})
         handlers["clear"](slot)
         stage = lambda name: objects[pt.SETTING_PREFIX + name].CurrentStage
@@ -237,6 +278,8 @@ class AutotrackingTest(unittest.TestCase):
         self.assertFalse(objects[pt.SETTING_PREFIX + pt.TRICK_PREFIX + "lensless_wasteland"].Active)
         deku = pt.SETTING_PREFIX + pt.entrance_setting("Deku Tree")
         self.assertEqual(values[pt.entrance_setting("Deku Tree")][objects[deku].CurrentStage], "Jabu Jabus Belly")
+        door = pt.boss_setting("Deku Tree")
+        self.assertEqual(values[door][stage(door)], "Water Temple")
         received = ["Progressive Hookshot", "Progressive Hookshot", "Progressive Hookshot", "Progressive Bomb Bag",
                     "Progressive Bomb Bag", "Piece of Heart", "Piece of Heart", "Small Key (Forest Temple)",
                     "Fire Arrows", "Green Rupee"]

@@ -72,6 +72,8 @@ Regenerate the pack only when the randomizer's data changes (a new OOTRR version
      them).
    - **Dungeon entrances** (with `shuffle_dungeon_entrances` on): click an entrance until it shows the dungeon you
      found behind it. An entrance left on its own dungeon is assumed unshuffled.
+   - **Bosses** (with `shuffle_bosses` on): click a boss door until it shows the boss you found behind it (Archipelago
+     autotracking sets them).
 3. Click your items as you find them. Pins turn green when a check is in logic.
 
 The settings are saved with PopTracker's state, like the items.

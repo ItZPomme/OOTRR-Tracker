@@ -1,8 +1,8 @@
 """Archipelago autotracking of the PopTracker pack (`scripts/autotracking.lua`).
 
 PopTracker connects to the room as a tracker (the "AP" button, manifest flag `ap`); the pack's Lua gets:
-  - at the connection (clear handler): the slot data of the APWorld (`fill_slot_data`): the seed's resolved settings
-    and its dungeon entrances, set on the tracker's setting items; items and checks are reset;
+  - at the connection (clear handler): the slot data of the APWorld (`fill_slot_data`): the seed's resolved settings,
+    its dungeon entrances and bosses, set on the tracker's setting items; items and checks are reset;
   - every item received (item handler, from index 0 at each connection): its Archipelago id -> the tracker's logic
     item, counted as `World.collect` does (an item with a level keeps the highest, another one adds 1);
   - every checked location (location handler): its id -> the map section, cleared;
@@ -186,6 +186,8 @@ local function ap_settings(slot)
   for _, code in pairs(PRE) do vals[code] = false end  -- no pre-completed dungeon in a multiworld
   local entrances = type(slot.entrances) == "table" and slot.entrances or {}
   for name, e in pairs(ENTRANCES) do vals[e.code] = entrances[name] or name end
+  local bosses = type(slot.bosses) == "table" and slot.bosses or {}
+  for door, b in pairs(BOSSES) do vals[b.code] = bosses[door] or door end
   local tricks = "," .. tostring(vals.tricks or "") .. ","  -- "a,b": the trick toggles
   for _, s in ipairs(SETTING_ITEMS) do
     local trick = s[1]:match("^trick_(.+)$")
